@@ -7,9 +7,9 @@ format: html
 
 En la administración de bases de datos, la seguridad se articula en dos fases secuenciales:
 
-- **Autenticación (¿Quién eres?):** Proceso mediante el cual el motor verifica la identidad de un cliente conectándose mediante la combinación de su cuenta (`'usuario'@'host'`) y su método de credenciales (contraseña, socket UNIX, plugin, etc.).
+-   **Autenticación (¿Quién eres?):** Proceso mediante el cual el motor verifica la identidad de un cliente conectándose mediante la combinación de su cuenta (`'usuario'@'host'`) y su método de credenciales (contraseña, socket UNIX, plugin, etc.).
 
-- **Autorización (¿Qué puedes hacer?):** Una vez verificada la identidad, el motor consulta las tablas del sistema para comprobar si esa cuenta dispone del privilegio necesario para ejecutar la sentencia SQL solicitada sobre el objeto correspondiente.
+-   **Autorización (¿Qué puedes hacer?):** Una vez verificada la identidad, el motor consulta las tablas del sistema para comprobar si esa cuenta dispone del privilegio necesario para ejecutar la sentencia SQL solicitada sobre el objeto correspondiente.
 
 ```         
 +------------------+     1. Autenticación      +-------------------+
@@ -34,7 +34,7 @@ A diferencia de los sistemas operativos donde un usuario se identifica solo por 
 $$\text{Cuenta} = \text{'Usuario'}\@\text{'Host'}$$
 
 |  |  |  |
-|------------------|---------------------------|---------------------------|
+|-------------------|---------------------------|---------------------------|
 | **Componente** | **Definición** | **Ejemplo** |
 | **Usuario** | Nombre de la entidad (persona física o servicio/aplicación). | `'ana'`, `'museo_app'` |
 | **Host** | Origen (IP, nombre de dominio o interfaz) desde el cual se permite la conexión. | `'localhost'`, `'192.168.1.50'`, `'10.0.20.0/24'`, `'%'` |
@@ -43,21 +43,21 @@ $$\text{Cuenta} = \text{'Usuario'}\@\text{'Host'}$$
 
 ## Tipos de Cuentas: Personas vs. Aplicaciones
 
-- **Usuarios de Aplicación / Servicios:** Cuentas creadas para que sistemas o *backends* (PHP, Python, Node.js) interactúen con la BD. Deben tener un alcance limitado a la IP o subred del servidor de aplicaciones y únicamente los permisos DML mínimos necesarios (`SELECT`, `INSERT`, `UPDATE`, `DELETE`).
+-   **Usuarios de Aplicación / Servicios:** Cuentas creadas para que sistemas o *backends* (PHP, Python, Node.js) interactúen con la BD. Deben tener un alcance limitado a la IP o subred del servidor de aplicaciones y únicamente los permisos DML mínimos necesarios (`SELECT`, `INSERT`, `UPDATE`, `DELETE`).
 
-- **Usuarios Humanos (Desarrolladores / Administradores):** Cuentas asociadas a personas. Se recomienda asignarles credenciales individuales (nunca compartir la cuenta `root`) para mantener la trazabilidad y la auditoría.
+-   **Usuarios Humanos (Desarrolladores / Administradores):** Cuentas asociadas a personas. Se recomienda asignarles credenciales individuales (nunca compartir la cuenta `root`) para mantener la trazabilidad y la auditoría.
 
 ## Notación de Hosts Comunes
 
-- `'localhost'`: Conexión local mediante archivo de socket UNIX (no utiliza pila TCP/IP).
+-   `'localhost'`: Conexión local mediante archivo de socket UNIX (no utiliza pila TCP/IP).
 
-- `'127.0.0.1'`: Conexión local obligada a través de la interfaz de loopback TCP/IP.
+-   `'127.0.0.1'`: Conexión local obligada a través de la interfaz de loopback TCP/IP.
 
-- `'192.168.1.50'`: Restringe la conexión a una dirección IP fija.
+-   `'192.168.1.50'`: Restringe la conexión a una dirección IP fija.
 
-- `'10.0.20.0/24'`: Permite el acceso desde cualquier IP dentro del rango CIDR especificado (`10.0.20.1` a `10.0.20.254`).
+-   `'10.0.20.0/24'`: Permite el acceso desde cualquier IP dentro del rango CIDR especificado (`10.0.20.1` a `10.0.20.254`).
 
-- `'%'`: Comodín (*wildcard*) que permite conectarse desde cualquier dirección IP remota.
+-   `'%'`: Comodín (*wildcard*) que permite conectarse desde cualquier dirección IP remota.
 
 ## Gestión del Ciclo de Vida de Usuarios
 
@@ -69,7 +69,55 @@ CREATE USER 'museo_app'@'127.0.0.1' IDENTIFIED BY 'ClaveSegura123!';
 
 -- Crear cuenta para subred específica
 CREATE USER 'museo_app'@'10.0.20.0/24' IDENTIFIED BY 'ClaveSegura123!';
+
+-- Crear el ususario con una contraseña automatica
+CREATE USER 'museo_app'@'localhost' IDENTIFIED BY RANDOM PASSWORD;
 ```
+
+::: nota
+Cuando usas el comando `SHOW CREATE USER...` la contraseña con la que se creó la cuenta se mostrará encriptada. Incluso si usas la misma contraseña en dos cuentas distintas, el hash será distinto:
+
+``` sql
+CREATE USER 'test1'@'localhost' IDENTIFIED BY 'test123';
+CREATE USER 'test2'@'localhost' IDENTIFIED BY 'test123';
+SHOW CREATE USER 'test1'@'localhost'\G;
+SHOW CREATE USER 'test2'@'localhost'\G;
+```
+
+```
+================================================================================
+USUARIO: test1@localhost
+================================================================================
+Cláusula                 | Valor
+-------------------------|------------------------------------------------------
+CREATE USER              | `test1`@`localhost`
+IDENTIFIED WITH          | 'caching_sha2_password'
+AS (Hash)                | '$A$005$m\\9ulP^QRo2\'Ti\rDFwUG.PAQkSSn53MQHZ7m8vjxA2NOeReQzojekHZUbQ9'
+REQUIRE                  | NONE
+PASSWORD EXPIRE          | DEFAULT
+ACCOUNT                  | UNLOCK
+PASSWORD HISTORY         | DEFAULT
+PASSWORD REUSE INTERVAL  | DEFAULT
+PASSWORD REQUIRE CURRENT | DEFAULT
+
+
+================================================================================
+USUARIO: test2@localhost
+================================================================================
+Cláusula                 | Valor
+-------------------------|------------------------------------------------------
+CREATE USER              | `test2`@`localhost`
+IDENTIFIED WITH          | 'caching_sha2_password'
+AS (Hash)                | '$A$005$\"},k).-~>R\\5L9jG,IWbAXdqBVdLUXZASUCFGwW5vqnB1HH5.DRUw6UU3ea/'
+REQUIRE                  | NONE
+PASSWORD EXPIRE          | DEFAULT
+ACCOUNT                  | UNLOCK
+PASSWORD HISTORY         | DEFAULT
+PASSWORD REUSE INTERVAL  | DEFAULT
+PASSWORD REQUIRE CURRENT | DEFAULT
+```
+:::
+
 ::: extra
 En MySQL si ejecutas un `CREATE` o un `ALTER USER` pasando la contraseña en texto plano, esta quedará registrada en el historial del cliente (como .mysql_history).
 
@@ -77,59 +125,66 @@ Para mitigar esto de forma interactiva en la consola de MySQL, se recomienda uti
 
 Para generar y utilizar un hash seguro en MySQL sin exponer la contraseña en texto plano dentro de tus scripts de despliegue, cuentas con dos estrategias principales basadas en el funcionamiento del plugin caching_sha2_password.
 
-Método 1: Capturar el hash generado por MySQL (Cláusula AS)
-El plugin caching_sha2_password de MySQL utiliza un formato interno cifrado que incluye un salt aleatorio (por ejemplo, comenzando por $A$005$...). La forma más limpia de obtener este hash exacto sin calcularlo manualmente es dejar que MySQL lo genere una vez y extraerlo:
+**Método 1**: Capturar el hash generado por MySQL (Cláusula AS) El plugin caching_sha2_password de MySQL utiliza un formato interno cifrado que incluye un salt aleatorio (por ejemplo, comenzando por \$A$005$...). La forma más limpia de obtener este hash exacto sin calcularlo manualmente es dejar que MySQL lo genere una vez y extraerlo:
 
 Crear un usuario temporal en un entorno seguro o local:
 
-```sql
+``` sql
 CREATE USER 'temp_user'@'localhost' IDENTIFIED WITH caching_sha2_password BY 'TuClaseMuySegura123!';
 ```
-Extraer el hash exacto asignado por el servidor:
-Ejecuta el siguiente comando para ver la estructura exacta con la que se guardó:
-```sql
+
+Extraer el hash exacto asignado por el servidor: Ejecuta el siguiente comando para ver la estructura exacta con la que se guardó:
+
+``` sql
 SHOW CREATE USER 'temp_user'@'localhost';
-``` 
-Utilizar el hash en tu script de producción:
-Copia la cadena del hash resultante y utilízala en tus scripts definitivos con la cláusula AS, evitando que la contraseña en claro quede registrada:
-```sql
+```
+
+Utilizar el hash en tu script de producción: Copia la cadena del hash resultante y utilízala en tus scripts definitivos con la cláusula AS, evitando que la contraseña en claro quede registrada:
+
+``` sql
 CREATE USER 'museo_app'@'192.168.1.50' 
 IDENTIFIED WITH caching_sha2_password AS '$A$005$tu_hash_generado_aqui...';
 ```
+
 Eliminar el usuario temporal:
-```sql
+
+``` sql
 DROP USER 'temp_user'@'localhost';
 ```
 
-**Método 2: Transmisión segura mediante TLS/SSL (Recomendado)**
-Si tu script o herramienta de despliegue se conecta al servidor de base de datos a través de una conexión cifrada (TLS/SSL activa), puedes utilizar la cláusula estándar IDENTIFIED BY con total seguridad:
-```sql
+**Método 2: Transmisión segura mediante TLS/SSL (Recomendado)** Si tu script o herramienta de despliegue se conecta al servidor de base de datos a través de una conexión cifrada (TLS/SSL activa), puedes utilizar la cláusula estándar IDENTIFIED BY con total seguridad:
+
+``` sql
 CREATE USER 'museo_app'@'192.168.1.50' 
 IDENTIFIED WITH caching_sha2_password BY 'TuClaseMuySegura123!';
 ```
+
 Por qué es seguro: Gracias a que la capa de transporte está cifrada de extremo a extremo, la contraseña viaja protegida por la red y el propio motor se encarga de aplicar el hash criptográfico directamente en el almacenamiento interno de la tabla mysql.user, sin requerir cálculos manuales.
 
 Para comprobar si las conexiones activas a tu servidor MySQL están utilizando cifrado SSL/TLS, puedes realizar consultas directas desde la línea de comandos interactiva de MySQL (mysql).
 
 Aquí tienes los métodos principales para verificarlo en una sesión activa:
 
-1. Comprobar el estado SSL de tu conexión actual
-Puedes consultar las variables de estado de la sesión para ver si el canal de comunicación actual está cifrado:
-```sql
+1.  Comprobar el estado SSL de tu conexión actual Puedes consultar las variables de estado de la sesión para ver si el canal de comunicación actual está cifrado:
+
+``` sql
 SHOW STATUS LIKE 'Ssl_cipher';
 ```
--  Resultado seguro (Cifrado activo): Si la consulta devuelve el nombre de un algoritmo de cifrado (por ejemplo, DHE-RSA-AES128-GCM-SHA256 o TLS_AES_256_GCM_SHA384), significa que tu sesión actual va cifrada por TLS.
 
--  Resultado inseguro (Sin cifrar): Si el valor devuelto está vacío (en blanco), significa que te has conectado en texto plano.
+-   Resultado seguro (Cifrado activo): Si la consulta devuelve el nombre de un algoritmo de cifrado (por ejemplo, DHE-RSA-AES128-GCM-SHA256 o TLS_AES_256_GCM_SHA384), significa que tu sesión actual va cifrada por TLS.
 
-2. Inspeccionar todas las conexiones activas en el servidor
-Si eres el administrador y quieres comprobar de un vistazo cómo se están conectando los diferentes usuarios al servidor (útil para auditar aplicaciones o clientes externos), puedes consultar la tabla de procesos:
-```sql
+-   Resultado inseguro (Sin cifrar): Si el valor devuelto está vacío (en blanco), significa que te has conectado en texto plano.
+
+2.  Inspeccionar todas las conexiones activas en el servidor Si eres el administrador y quieres comprobar de un vistazo cómo se están conectando los diferentes usuarios al servidor (útil para auditar aplicaciones o clientes externos), puedes consultar la tabla de procesos:
+
+``` sql
 SELECT id, user, host, db, command, state 
 FROM information_schema.processlist;
 ```
+
 Para ver de forma detallada qué conexiones usan cifrado y cuáles no, puedes consultar la tabla de rendimiento (Performance Schema), que recopila información detallada de los canales de transporte de red:
-```sql
+
+``` sql
 SELECT 
     thread_id, 
     processlist_user AS usuario, 
@@ -138,43 +193,45 @@ SELECT
 FROM performance_schema.threads 
 WHERE processlist_user IS NOT NULL;
 ```
+
 Para exigir que todos los usuarios se conecten obligatoriamente mediante conexiones cifradas por SSL/TLS en MySQL, debes configurar tanto la directiva de requerimiento global a nivel de servidor como la restricción individual por cuenta.
 
 Aquí tienes los pasos detallados para implementarlo de forma segura:
 
-Paso 1: Asegurar que los certificados SSL están activos en el servidor
-Por defecto, MySQL genera certificados autofirmados automáticamente al iniciar si no se especifica lo contrario, pero para entornos de producción se recomienda utilizar certificados propios válidos. Puedes comprobar si el soporte SSL está habilitado ejecutando:
-```sql
+Paso 1: Asegurar que los certificados SSL están activos en el servidor Por defecto, MySQL genera certificados autofirmados automáticamente al iniciar si no se especifica lo contrario, pero para entornos de producción se recomienda utilizar certificados propios válidos. Puedes comprobar si el soporte SSL está habilitado ejecutando:
+
+``` sql
 SHOW VARIABLES LIKE 'have_ssl';
 ```
+
 Si el resultado es YES, el servidor soporta conexiones cifradas.
 
-Paso 2: Exigir SSL a nivel de cuenta de usuario (Modo Estándar)
-En MySQL, el requerimiento de SSL se gestiona de forma nativa a nivel de cada cuenta mediante la cláusula REQUIRE SSL o REQUIRE X509 al alterar o crear el usuario.
+Paso 2: Exigir SSL a nivel de cuenta de usuario (Modo Estándar) En MySQL, el requerimiento de SSL se gestiona de forma nativa a nivel de cada cuenta mediante la cláusula REQUIRE SSL o REQUIRE X509 al alterar o crear el usuario.
 
 Para obligar a un usuario específico a utilizar siempre SSL/TLS, ejecuta:
-```sql
+
+``` sql
 ALTER USER 'museo_app'@'192.168.1.50' REQUIRE SSL;
 ```
-Paso 3: Configurar el modo estricto en el archivo de configuración (my.cnf / my.ini)
-Para garantizar que el servidor rechace por completo cualquier intento de establecer una sesión que no utilice cifrado TLS, puedes añadir o modificar los siguientes parámetros en el archivo de configuración de MySQL (ubicado habitualmente en /etc/mysql/mysql.conf.d/mysqld.cnf o /etc/my.cnf):
-```txt
+
+Paso 3: Configurar el modo estricto en el archivo de configuración (my.cnf / my.ini) Para garantizar que el servidor rechace por completo cualquier intento de establecer una sesión que no utilice cifrado TLS, puedes añadir o modificar los siguientes parámetros en el archivo de configuración de MySQL (ubicado habitualmente en /etc/mysql/mysql.conf.d/mysqld.cnf o /etc/my.cnf):
+
+``` txt
 [mysqld]
 # Forzar que el motor rechace conexiones que no usen SSL si se requiere estrictamente
 require_secure_transport = ON
 ```
+
 require_secure_transport = ON: Esta directiva global rechaza de inmediato cualquier conexión que no provenga de un canal seguro (ya sea SSL/TLS o sockets locales UNIX), bloqueando el tráfico en texto plano a nivel de red antes de validar la autenticación.
 
-Paso 4: Reiniciar el servicio y verificar
-Aplica los cambios reiniciando el servicio de base de datos:
-```bash
+Paso 4: Reiniciar el servicio y verificar Aplica los cambios reiniciando el servicio de base de datos:
+
+``` bash
 sudo systemctl restart mysql
 ```
+
 Verification: Conéctate desde un cliente externo omitiendo los parámetros SSL y verifica que el servidor deniega el acceso con un error de conexión no segura (sin ssh). `mysql -h 192.168.1.50 -P 3306 -u museo_app -p`
-
-
 :::
-
 
 ### Modificación y Bloqueo de Cuentas (ALTER USER)
 
@@ -230,33 +287,33 @@ Los privilegios en MySQL definen el alcance de las acciones permitidas y se divi
 
 Afectan a la administración general del servidor y no están vinculados a una tabla o base de datos específica. Se otorgan globalmente utilizando la sintaxis `ON *.*`. Hay muchos más, pero estos son algunos de los más frecuentes:
 
-- **`CREATE USER`:** Permite crear, alterar, renombrar y eliminar cuentas de usuario.
+-   **`CREATE USER`:** Permite crear, alterar, renombrar y eliminar cuentas de usuario.
 
-- **`GRANT OPTION`:** Permite delegar privilegios a otros usuarios.
+-   **`GRANT OPTION`:** Permite delegar privilegios a otros usuarios.
 
-- **`SUPER`:** (Obsoleto/Restringido desde MySQL 8.0) Permite operaciones críticas como cancelar hilos de ejecución o cambiar variables globales.
+-   **`SUPER`:** (Obsoleto/Restringido desde MySQL 8.0) Permite operaciones críticas como cancelar hilos de ejecución o cambiar variables globales.
 
-- **`RELOAD`:** Permite ejecutar comandos de mantenimiento como `FLUSH PRIVILEGES`.
+-   **`RELOAD`:** Permite ejecutar comandos de mantenimiento como `FLUSH PRIVILEGES`.
 
-- **`PROCESS`:** Permite visualizar los hilos que se están ejecutando en el servidor (`SHOW PROCESSLIST`).
+-   **`PROCESS`:** Permite visualizar los hilos que se están ejecutando en el servidor (`SHOW PROCESSLIST`).
 
-- **`SYSTEM_VARIABLES_ADMIN`:** Introducido en MySQL 8.0 para sustituir parte de las funciones de `SUPER`.
+-   **`SYSTEM_VARIABLES_ADMIN`:** Introducido en MySQL 8.0 para sustituir parte de las funciones de `SUPER`.
 
 ## Privilegios de Objeto (Específicos)
 
 Aplican sobre elementos concretos dentro del servidor (bases de datos, tablas, columnas, vistas, procedimientos almacenados).
 
-- **Nivel de Base de Datos (`ON base_datos.*`):** `CREATE`, `DROP`, `ALTER`, `CREATE ROUTINE`.
+-   **Nivel de Base de Datos (`ON base_datos.*`):** `CREATE`, `DROP`, `ALTER`, `CREATE ROUTINE`.
 
-- **Nivel de Tabla (`ON base_datos.tabla`):** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `INDEX`, `ALTER`, `REFERENCES`.
+-   **Nivel de Tabla (`ON base_datos.tabla`):** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `INDEX`, `ALTER`, `REFERENCES`.
 
-- **Nivel de Columna (`ON base_datos.tabla` especificando columnas):** Permite restringir el acceso a campos concretos. Por ejemplo:
+-   **Nivel de Columna (`ON base_datos.tabla` especificando columnas):** Permite restringir el acceso a campos concretos. Por ejemplo:
 
-  ``` sql
-  GRANT SELECT(nombre, email), UPDATE(email) ON empresa.empleados TO 'soporte'@'192.168.1.%'; 
-  ```
+    ``` sql
+    GRANT SELECT(nombre, email), UPDATE(email) ON empresa.empleados TO 'soporte'@'192.168.1.%'; 
+    ```
 
-- **Nivel de Rutina (`ON PROCEDURE` / `ON FUNCTION`):** `EXECUTE`, `ALTER ROUTINE`.
+-   **Nivel de Rutina (`ON PROCEDURE` / `ON FUNCTION`):** `EXECUTE`, `ALTER ROUTINE`.
 
 ```         
                           ┌─ Globales (ON *.*) ─────────► Adm. del servidor (CREATE USER, RELOAD)
@@ -271,9 +328,9 @@ Aplican sobre elementos concretos dentro del servidor (bases de datos, tablas, c
 ::: nota
 Aunque en el lenguaje cotidiano y en muchos manuales se usan como sinónimos, técnicamente existe una distinción conceptual importante en la administración de bases de datos:
 
-- **Privilegio:** Es el **derecho o capacidad abstracta** que el motor de la base de datos define para realizar una acción específica (por ejemplo: `SELECT`, `INSERT`, `CREATE USER`, `DROP`). Es la *acción* en sí misma que el sistema reconoce.
+-   **Privilegio:** Es el **derecho o capacidad abstracta** que el motor de la base de datos define para realizar una acción específica (por ejemplo: `SELECT`, `INSERT`, `CREATE USER`, `DROP`). Es la *acción* en sí misma que el sistema reconoce.
 
-- **Permiso:** Es la **concesión real y efectiva** de uno o varios privilegios a un sujeto concreto (usuario o rol) sobre un objeto específico (una tabla, una base de datos o el sistema entero). Es el resultado de aplicar la sentencia `GRANT`.
+-   **Permiso:** Es la **concesión real y efectiva** de uno o varios privilegios a un sujeto concreto (usuario o rol) sobre un objeto específico (una tabla, una base de datos o el sistema entero). Es el resultado de aplicar la sentencia `GRANT`.
 
 Un **privilegio** es la acción o facultad técnica definida por la base de datos (p. ej., `INSERT`), mientras que el **permiso** es la asignación efectiva de dicho privilegio a una cuenta o rol sobre un objeto determinado mediante una sentencia `GRANT`.
 :::
@@ -295,13 +352,13 @@ TO 'usuario'@'host'
 
 ### Ámbitos de Aplicación (`ON`):
 
-- **Global:** `ON *.*`
+-   **Global:** `ON *.*`
 
-- **Base de Datos completa:** `ON mi_bd.*`
+-   **Base de Datos completa:** `ON mi_bd.*`
 
-- **Tabla específica:** `ON mi_bd.mi_tabla`
+-   **Tabla específica:** `ON mi_bd.mi_tabla`
 
-- **Procedimiento/Función:** `ON PROCEDURE mi_bd.mi_procedimiento`
+-   **Procedimiento/Función:** `ON PROCEDURE mi_bd.mi_procedimiento`
 
 ### La Opción de Delegación: `WITH GRANT OPTION`
 
@@ -480,9 +537,9 @@ En MySQL **los permisos son estrictamente aditivos (se suman)**. No existe el co
 
 $$\text{Permisos Efectivos} = \text{Permisos Directos} \cup \text{Rol 1} \cup \text{Rol 2} \cup \dots \cup \text{Rol N}$$
 
-- **Múltiples Roles:** Si a una cuenta de usuario se le asignan los roles `rol_lectura` (permiso `SELECT`) y `rol_escritura` (permiso `INSERT`), la cuenta obtiene de forma efectiva el conjunto de ambos permisos (`SELECT` + `INSERT`).
+-   **Múltiples Roles:** Si a una cuenta de usuario se le asignan los roles `rol_lectura` (permiso `SELECT`) y `rol_escritura` (permiso `INSERT`), la cuenta obtiene de forma efectiva el conjunto de ambos permisos (`SELECT` + `INSERT`).
 
-- **Roles + Permisos Directos:** Si un usuario pertenece a un rol con permiso de `SELECT` y además se le concede directamente el permiso `UPDATE`, el usuario dispondrá de `SELECT` y `UPDATE`.
+-   **Roles + Permisos Directos:** Si un usuario pertenece a un rol con permiso de `SELECT` y además se le concede directamente el permiso `UPDATE`, el usuario dispondrá de `SELECT` y `UPDATE`.
 
 ## Revocación de Permisos en Vías Múltiples
 
@@ -520,18 +577,18 @@ MySQL evalúa los permisos siguiendo una estructura jerárquica de arriba hacia 
 
 $$\text{Global (*.*)} \longrightarrow \text{Base de Datos (bd.*)} \longrightarrow \text{Tabla (bd.tabla)} \longrightarrow \text{Columna (bd.tabla(col))}$$
 
-- **Concesión en Nivel Superior:** Si un usuario o rol recibe un permiso a nivel global (`ON *.*`) o de base de datos (`ON empresa.*`), ese permiso se aplica implícitamente a todas las tablas y columnas contenidas.
+-   **Concesión en Nivel Superior:** Si un usuario o rol recibe un permiso a nivel global (`ON *.*`) o de base de datos (`ON empresa.*`), ese permiso se aplica implícitamente a todas las tablas y columnas contenidas.
 
-- **Imposibilidad de Restringir Nivel Inferior:** No es posible otorgar un permiso amplio a nivel de base de datos y luego "restar" o "revocar" el permiso sobre una tabla específica dentro de esa base de datos.
+-   **Imposibilidad de Restringir Nivel Inferior:** No es posible otorgar un permiso amplio a nivel de base de datos y luego "restar" o "revocar" el permiso sobre una tabla específica dentro de esa base de datos.
 
-  ``` sql
-  -- Otorga SELECT en TODAS las tablas de 'empresa'
-  GRANT SELECT ON empresa.* TO 'ana'@'10.0.20.%';
+    ``` sql
+    -- Otorga SELECT en TODAS las tablas de 'empresa'
+    GRANT SELECT ON empresa.* TO 'ana'@'10.0.20.%';
 
-  -- ERROR / INEFICAZ: No puedes revocar el acceso a una sola tabla si el permiso se dio a nivel de BD
-  REVOKE SELECT ON empresa.salarios FROM 'ana'@'10.0.20.%';
-  -- MySQL devolverá: There is no such grant defined for user 'ana' on table 'salarios'
-  ```
+    -- ERROR / INEFICAZ: No puedes revocar el acceso a una sola tabla si el permiso se dio a nivel de BD
+    REVOKE SELECT ON empresa.salarios FROM 'ana'@'10.0.20.%';
+    -- MySQL devolverá: There is no such grant defined for user 'ana' on table 'salarios'
+    ```
 
 ## Interacción con la Opción de Delegación (`WITH GRANT OPTION`)
 
@@ -648,28 +705,28 @@ WITH CHECK (...): valida las filas nuevas o modificadas que el usuario intenta i
 
 ### Ventajas y precauciones clave
 
-- **Ventajas:**
+-   **Ventajas:**
 
-  - **Seguridad centralizada:** la regla vive en la base de datos, no duplicada en distintos microservicios o consultas.
+    -   **Seguridad centralizada:** la regla vive en la base de datos, no duplicada en distintos microservicios o consultas.
 
-  - **Ideal para multi-tenant:** aísla datos entre clientes/organizaciones con menor riesgo de olvidar un `WHERE tenant_id = ...`.
+    -   **Ideal para multi-tenant:** aísla datos entre clientes/organizaciones con menor riesgo de olvidar un `WHERE tenant_id = ...`.
 
-  - **Muy usado en plataformas BaaS:** como Supabase o bases de datos en la nube con autenticación integrada.
+    -   **Muy usado en plataformas BaaS:** como Supabase o bases de datos en la nube con autenticación integrada.
 
-- **Precauciones:**
+-   **Precauciones:**
 
-  - **Rendimiento:** si la expresión de la política no está indexada o llama a funciones costosas por fila, las consultas pueden volverse lentas.
+    -   **Rendimiento:** si la expresión de la política no está indexada o llama a funciones costosas por fila, las consultas pueden volverse lentas.
 
-  - **Complejidad de depuración:** si una consulta devuelve vacío, a veces cuesta notar si es por los datos o por una política RLS restrictiva.
+    -   **Complejidad de depuración:** si una consulta devuelve vacío, a veces cuesta notar si es por los datos o por una política RLS restrictiva.
 
-  - **Conexiones / pooling:** si pasas el identificador de usuario mediante variables de sesión (`SET`), asegúrate de limpiarlas o establecerlas en cada transacción/petición cuando uses *connection pooling*.
+    -   **Conexiones / pooling:** si pasas el identificador de usuario mediante variables de sesión (`SET`), asegúrate de limpiarlas o establecerlas en cada transacción/petición cuando uses *connection pooling*.
 
 Compatibilidad entre motores.
 
 El soporte de **Row-Level Security (RLS)** varía mucho entre motores: algunos lo tienen **de forma nativa y declarativa**, otros lo implementan mediante **paquetes/funciones** y otros **no lo traen nativo** (hay que simularlo con vistas, procedimientos o en la aplicación).
 
 | Motor | Soporte RLS | Desde | Cómo funciona / Notas clave |
-|----------|----------|-------|----------------------------------------------|
+|--------------|--------------|--------------|-------------------------------|
 | **PostgreSQL** | **Nativo** | 9.5 | `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + `CREATE POLICY` (`USING` y `WITH CHECK`). Soporta políticas permisivas (`OR`) y restrictivas (`AND`). Los superusuarios y dueños de tabla pueden saltárselo salvo que uses `FORCE ROW LEVEL SECURITY`. |
 | **SQL Server** | **Nativo** | 2016 | `CREATE SECURITY POLICY` apoyándose en funciones *inline table-valued* para **predicados de filtro** (`FILTER`, oculta filas) y **predicados de bloqueo** (`BLOCK`, impide escrituras inválidas). |
 | **Oracle** | **Nativo (VPD)** | 8i | Conocido como *Virtual Private Database* (VPD), gestionado mediante el paquete `DBMS_RLS` en PL/SQL; una función devuelve dinámicamente la condición `WHERE` que se añade a la consulta. |
@@ -679,11 +736,11 @@ El soporte de **Row-Level Security (RLS)** varía mucho entre motores: algunos l
 
 ### Diferencias prácticas que conviene tener en cuenta
 
-- **Sintaxis y modelo mental:** PostgreSQL es muy directo y declarativo en SQL puro (`CREATE POLICY`); SQL Server separa claramente filtrar lecturas de bloquear escrituras mediante políticas y funciones de tabla; Oracle lleva décadas haciéndolo vía PL/SQL (`DBMS_RLS`).
+-   **Sintaxis y modelo mental:** PostgreSQL es muy directo y declarativo en SQL puro (`CREATE POLICY`); SQL Server separa claramente filtrar lecturas de bloquear escrituras mediante políticas y funciones de tabla; Oracle lleva décadas haciéndolo vía PL/SQL (`DBMS_RLS`).
 
-- **Excepciones por rol o dueño:** En PostgreSQL, el dueño de la tabla no está sujeto a RLS por defecto a menos que apliques `FORCE ROW LEVEL SECURITY`. En motores donde se simula con vistas, el truco suele ser quitar permisos directos sobre la tabla base y dar permisos solo sobre la vista.
+-   **Excepciones por rol o dueño:** En PostgreSQL, el dueño de la tabla no está sujeto a RLS por defecto a menos que apliques `FORCE ROW LEVEL SECURITY`. En motores donde se simula con vistas, el truco suele ser quitar permisos directos sobre la tabla base y dar permisos solo sobre la vista.
 
-- **Portabilidad:** Si tu aplicación debe correr en varios motores (por ejemplo, PostgreSQL y MySQL), depender de políticas RLS nativas te ata a las capacidades y matices de cada motor.
+-   **Portabilidad:** Si tu aplicación debe correr en varios motores (por ejemplo, PostgreSQL y MySQL), depender de políticas RLS nativas te ata a las capacidades y matices de cada motor.
 
 Ejemplo completo de creación y so de RLS en postgres:
 

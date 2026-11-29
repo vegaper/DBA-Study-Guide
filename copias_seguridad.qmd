@@ -8,23 +8,17 @@ format: html
 Una **copia de seguridad** (*backup*) es un duplicado de los datos y metadatos de un sistema gestor de bases de datos (SGBD) que permite restaurar la información a un estado íntegro tras un evento de pérdida, corrupción o destrucción.
 
 ## Amenazas frente a las que nos protege
-Un plan de respaldo robusto mitiga el impacto de diversos incidentes críticos:
-*   **Fallos de hardware:** Averías en discos duros, controladoras RAID, memoria RAM o placas base.
-*   **Fallos de software:** *Bugs* en el motor de la base de datos, actualizaciones fallidas del sistema operativo o errores en aplicaciones que corrompen registros.
-*   **Errores humanos:** Ejecución accidental de sentencias destructivas sin cláusula `WHERE` (`DELETE`, `UPDATE`), o borrado de objetos (`DROP TABLE`, `TRUNCATE`).
-*   **Ciberataques y Ransomware:** Secuestro o cifrado malicioso de los archivos del servidor y destrucción deliberada de información.
-*   **Corrupción de bases de datos:** Inconsistencias en las páginas de datos o índices provocadas por cortes de suministro eléctrico abruptos.
-*   **Desastres naturales:** Incendios, inundaciones o fallos masivos en el centro de datos (*Data Center*).
+
+Un plan de respaldo robusto mitiga el impacto de diversos incidentes críticos: \* **Fallos de hardware:** Averías en discos duros, controladoras RAID, memoria RAM o placas base. \* **Fallos de software:** *Bugs* en el motor de la base de datos, actualizaciones fallidas del sistema operativo o errores en aplicaciones que corrompen registros. \* **Errores humanos:** Ejecución accidental de sentencias destructivas sin cláusula `WHERE` (`DELETE`, `UPDATE`), o borrado de objetos (`DROP TABLE`, `TRUNCATE`). \* **Ciberataques y Ransomware:** Secuestro o cifrado malicioso de los archivos del servidor y destrucción deliberada de información. \* **Corrupción de bases de datos:** Inconsistencias en las páginas de datos o índices provocadas por cortes de suministro eléctrico abruptos. \* **Desastres naturales:** Incendios, inundaciones o fallos masivos en el centro de datos (*Data Center*).
 
 > **Regla de oro de la administración de bases de datos:** El objetivo final no es almacenar copias de seguridad, sino **garantizar la capacidad de recuperación**. Una copia de seguridad cuya restauración nunca ha sido probada en un entorno aislado no ofrece ninguna garantía real.
-
 
 # Clasificación de las Copias de Seguridad
 
 Las estrategias de respaldo se clasifican atendiendo a **tres criterios ortogonales (independientes)** que pueden combinarse entre sí según las necesidades del negocio:
 
 | Criterio | Categorías | Descripción |
-| :--- | :--- | :--- |
+|:-----------------------|:-----------------------|:-----------------------|
 | **Según qué copiamos** (Naturaleza) | **Lógica** / **Física** | Extrae sentencias SQL/datos estructurados frente a copiar los archivos binarios del sistema de archivos. |
 | **Según la cantidad de información** | **Completa** / **Incremental** / **Diferencial** | Abarca la totalidad de los datos o únicamente las variaciones producidas desde un punto de referencia. |
 | **Según el estado del servicio** | **En frío** (*Cold*) / **En caliente** (*Hot*) | Requiere detener el SGBD o permite operar mientras los usuarios siguen realizando transacciones. |
@@ -32,33 +26,34 @@ Las estrategias de respaldo se clasifican atendiendo a **tres criterios ortogona
 ## Diferencias según el volumen de datos (Completa, Incremental y Diferencial)
 
 1.  **Copia Completa (*Full Backup*):**
-    *   **Funcionamiento:** Almacena la totalidad de los datos y estructuras incluidas en el alcance definido, independientemente de si han cambiado o no.
-    *   **Ventaja:** La restauración es rápida y directa, ya que solo se necesita un conjunto de archivos.
-    *   **Inconveniente:** Consume mucho espacio de almacenamiento y tiempo de ejecución/red.
+    -   **Funcionamiento:** Almacena la totalidad de los datos y estructuras incluidas en el alcance definido, independientemente de si han cambiado o no.
+    -   **Ventaja:** La restauración es rápida y directa, ya que solo se necesita un conjunto de archivos.
+    -   **Inconveniente:** Consume mucho espacio de almacenamiento y tiempo de ejecución/red.
 2.  **Copia Incremental (*Incremental Backup*):**
-    *   **Funcionamiento:** Almacena únicamente los bloques de datos o transacciones modificadas **desde la última copia realizada** (ya sea esta completa o una incremental anterior).
-    *   **Ventaja:** Muy rápida de ejecutar y ocupa el mínimo espacio posible.
-    *   **Inconveniente:** La restauración es lenta y compleja, pues requiere restaurar la última copia completa más **todas** las copias incrementales posteriores en estricto orden cronológico. Si una incremental intermedia se corrompe, se pierden las siguientes.
+    -   **Funcionamiento:** Almacena únicamente los bloques de datos o transacciones modificadas **desde la última copia realizada** (ya sea esta completa o una incremental anterior).
+    -   **Ventaja:** Muy rápida de ejecutar y ocupa el mínimo espacio posible.
+    -   **Inconveniente:** La restauración es lenta y compleja, pues requiere restaurar la última copia completa más **todas** las copias incrementales posteriores en estricto orden cronológico. Si una incremental intermedia se corrompe, se pierden las siguientes.
 3.  **Copia Diferencial (*Differential Backup*):**
-    *   **Funcionamiento:** Almacena todos los cambios realizados **desde la última copia completa**, acumulando las modificaciones día tras día hasta la siguiente copia completa.
-    *   **Ventaja:** Equilibrio entre espacio y velocidad de recuperación: solo se necesita la última copia completa y la última copia diferencial.
-    *   **Inconveniente:** Su tamaño crece progresivamente hasta que se vuelve a ejecutar un respaldo completo.
+    -   **Funcionamiento:** Almacena todos los cambios realizados **desde la última copia completa**, acumulando las modificaciones día tras día hasta la siguiente copia completa.
+    -   **Ventaja:** Equilibrio entre espacio y velocidad de recuperación: solo se necesita la última copia completa y la última copia diferencial.
+    -   **Inconveniente:** Su tamaño crece progresivamente hasta que se vuelve a ejecutar un respaldo completo.
 
 *Nota: Estas dimensiones se combinan en entornos reales; por ejemplo, un entorno de alta disponibilidad suele emplear copias **físicas, incrementales y en caliente**.*
 
----
+------------------------------------------------------------------------
 
 # Copia de Seguridad Lógica (*Logical Backup*)
 
 Una copia lógica consiste en interrogar al motor de bases de datos para extraer las definiciones de los objetos (DDL) y los datos almacenados (DML) en un formato portable (generalmente texto plano con instrucciones SQL). No accede directamente a los archivos del disco duro.
 
 ## Elementos que puede incluir
-*   Estructura de tablas (`CREATE TABLE`), índices y restricciones (`PRIMARY KEY`, `FOREIGN KEY`, `CHECK`).
-*   Registros de datos (`INSERT INTO`).
-*   Vistas (`CREATE VIEW`).
-*   Rutinas almacenadas: Procedimientos (`PROCEDURE`) y Funciones (`FUNCTION`).
-*   Disparadores (`TRIGGER`).
-*   Eventos programados (`EVENT`).
+
+-   Estructura de tablas (`CREATE TABLE`), índices y restricciones (`PRIMARY KEY`, `FOREIGN KEY`, `CHECK`).
+-   Registros de datos (`INSERT INTO`).
+-   Vistas (`CREATE VIEW`).
+-   Rutinas almacenadas: Procedimientos (`PROCEDURE`) y Funciones (`FUNCTION`).
+-   Disparadores (`TRIGGER`).
+-   Eventos programados (`EVENT`).
 
 *(Nota: Por defecto, una copia lógica de una base de datos específica **no** incluye los usuarios, roles ni privilegios globales del servidor).*
 
@@ -66,42 +61,47 @@ Una copia lógica consiste en interrogar al motor de bases de datos para extraer
 
 La herramienta estándar en MySQL/MariaDB es `mysqldump`, ejecutada desde la terminal del sistema operativo:
 
-```bash
+``` bash
 # Exportación completa y consistente de una base de datos específica
 mysqldump -u root -p --single-transaction --routines --triggers --events --databases academia_it > academia_it.sql
 ```
 
 ### Desglose de parámetros clave:
-*   `-u root -p`: Especifica el usuario y solicita la contraseña de forma interactiva.
-*   `--single-transaction`: Inicia una transacción antes de volcar los datos. Garantiza una "foto" consistente (aislamiento *Repeatable Read*) en motores transaccionales como **InnoDB** sin bloquear las lecturas ni escrituras de los usuarios.
-*   `--routines`: Incluye procedimientos almacenados y funciones (no se incluyen por defecto).
-*   `--triggers`: Incluye los disparadores (activado por defecto, buena práctica explicitarlo).
-*   `--events`: Incluye los eventos del planificador de tareas (no se incluyen por defecto).
-*   `--databases`: Añade las sentencias `CREATE DATABASE` y `USE` al inicio del archivo.
-*   `>`: Redirige la salida estándar hacia el fichero `.sql`.
+
+-   `-u root -p`: Especifica el usuario y solicita la contraseña de forma interactiva.
+-   `--single-transaction`: Inicia una transacción antes de volcar los datos. Garantiza una "foto" consistente (aislamiento *Repeatable Read*) en motores transaccionales como **InnoDB** sin bloquear las lecturas ni escrituras de los usuarios.
+-   `--routines`: Incluye procedimientos almacenados y funciones (no se incluyen por defecto).
+-   `--triggers`: Incluye los disparadores (activado por defecto, buena práctica explicitarlo).
+-   `--events`: Incluye los eventos del planificador de tareas (no se incluyen por defecto).
+-   `--databases`: Añade las sentencias `CREATE DATABASE` y `USE` al inicio del archivo.
+-   `>`: Redirige la salida estándar hacia el fichero `.sql`.
 
 ### Restauración de una copia lógica:
-```bash
+
+``` bash
 # Reconstrucción de la base de datos ejecutando el script SQL
 mysql -u root -p < academia_it.sql
 ```
+
 > **Advertencia:** Si la base de datos ya existe en el destino, `mysqldump` incluye por defecto instrucciones `DROP TABLE IF EXISTS`, lo que sobrescribirá los datos actuales.
 
 ## El límite de `max_allowed_packet` en copias lógicas
+
 Al trabajar con volúmenes grandes o campos binarios (`LONGBLOB`, `LONGTEXT`), el parámetro `max_allowed_packet` (tamaño máximo de un paquete de comunicación cliente-servidor) juega un papel crítico:
 
 1.  **Durante la exportación (`mysqldump`):** El riesgo de fallo es bajo. `mysqldump` agrupa múltiples filas en un solo `INSERT INTO ... VALUES (...), (...);` para acelerar la futura importación, pero utiliza `--net_buffer_length` (por defecto 1 MB) para trocear las sentencias y no superar su propio límite (24 MB por defecto). Solo fallará si una *única fila* excede dicho límite.
-2.  **Durante la restauración (`mysql < backup.sql`):** Es el punto habitual de fallo. Si el servidor origen permitió generar sentencias `INSERT` de 20 MB, pero el servidor destino tiene configurado `max_allowed_packet` en 4 MB o 16 MB, la importación abortará con el error:
-    `ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes` o `MySQL server has gone away`.
+2.  **Durante la restauración (`mysql < backup.sql`):** Es el punto habitual de fallo. Si el servidor origen permitió generar sentencias `INSERT` de 20 MB, pero el servidor destino tiene configurado `max_allowed_packet` en 4 MB o 16 MB, la importación abortará con el error: `ERROR 1153 (08S01): Got a packet bigger than 'max_allowed_packet' bytes` o `MySQL server has gone away`.
 
 **Solución:**
-```sql
+
+``` sql
 -- Consultar el límite actual
 SHOW VARIABLES LIKE 'max_allowed_packet';
 
 -- Aumentarlo dinámicamente en el servidor destino (ej. a 64 MB)
 SET GLOBAL max_allowed_packet = 67108864;
 ```
+
 Para hacerlo permanente, se debe añadir `max_allowed_packet = 64M` bajo la sección `[mysqld]` en el archivo de configuración (`my.cnf` o `my.ini`).
 
 # Copia de Seguridad Física (*Physical Backup*)
@@ -109,22 +109,21 @@ Para hacerlo permanente, se debe añadir `max_allowed_packet = 64M` bajo la secc
 Una copia física consiste en duplicar directamente los directorios y archivos binarios donde el SGBD almacena los datos, índices, metadatos y registros de transacciones en el sistema operativo.
 
 En sistemas Linux (como Ubuntu Server), la ruta por defecto se consulta mediante:
-```sql
+
+``` sql
 SHOW VARIABLES LIKE 'datadir';
 -- Resultado habitual: /var/lib/mysql/
 ```
 
-Dentro de este directorio encontramos estructuras internas del motor InnoDB como:
-*   Subdirectorios por cada esquema (ej. `academia_it/`, `mysql/`).
-*   Archivos de espacios de tablas por archivo: `alumnos.ibd`, `cursos.ibd`.
-*   Espacio de tablas del sistema y diccionarios: `ibdata1`, `mysql.ibd`.
-*   Registros de deshacer y rehacer: `undo_001`, `#innodb_redo/`.
+Dentro de este directorio encontramos estructuras internas del motor InnoDB como: \* Subdirectorios por cada esquema (ej. `academia_it/`, `mysql/`). \* Archivos de espacios de tablas por archivo: `alumnos.ibd`, `cursos.ibd`. \* Espacio de tablas del sistema y diccionarios: `ibdata1`, `mysql.ibd`. \* Registros de deshacer y rehacer: `undo_001`, `#innodb_redo/`.
 
 ## Copia Física en Frío (*Cold Backup*)
+
 Se realiza deteniendo por completo el servicio de base de datos. Esto garantiza que ningún proceso esté escribiendo en disco y que todos los *buffers* en memoria hayan sido volcados (*flushed*), asegurando una consistencia total.
 
 ### Procedimiento paso a paso (Ubuntu Server):
-```bash
+
+``` bash
 # 1. Crear directorio seguro para respaldos
 sudo mkdir -p /backup/mysql
 
@@ -143,12 +142,14 @@ sudo systemctl start mysql
 # 6. Comprobar que el motor arranca sin errores
 sudo systemctl status mysql
 ```
-*   **Ventaja:** Sencillez absoluta; utiliza herramientas nativas del sistema operativo (`cp`, `tar`, `rsync`).
-*   **Inconveniente:** Indisponibilidad total del servicio durante el tiempo que dure la copia.
-*   **Peligro crítico:** **Jamás** se debe ejecutar `cp` sobre `/var/lib/mysql` con el servicio activo, ya que los archivos en disco estarán en un estado inconsistente respecto a la memoria RAM (*Buffer Pool*), generando copias corruptas e irrecuperables.
+
+-   **Ventaja:** Sencillez absoluta; utiliza herramientas nativas del sistema operativo (`cp`, `tar`, `rsync`).
+-   **Inconveniente:** Indisponibilidad total del servicio durante el tiempo que dure la copia.
+-   **Peligro crítico:** **Jamás** se debe ejecutar `cp` sobre `/var/lib/mysql` con el servicio activo, ya que los archivos en disco estarán en un estado inconsistente respecto a la memoria RAM (*Buffer Pool*), generando copias corruptas e irrecuperables.
 
 ### Restauración de una copia física:
-```bash
+
+``` bash
 # 1. Detener el servicio
 sudo systemctl stop mysql
 
@@ -164,36 +165,25 @@ sudo chown -R mysql:mysql /var/lib/mysql
 # 5. Iniciar el servicio y verificar integridad
 sudo systemctl start mysql
 ```
+
 *Nota importante:* En entornos con cifrado de datos en reposo (*TDE - Transparent Data Encryption*), es imprescindible respaldar y restaurar también el archivo *keyring* o las claves externas correspondientes, o los archivos `.ibd` serán ilegibles.
 
 ## Copia Física en Caliente (*Hot Backup*)
-Permite copiar los archivos físicos mientras el servidor continúa procesando transacciones en producción (entornos 24/7). La edición gratuita de MySQL (*Community Edition*) no incluye una herramienta nativa para copias físicas en caliente, por lo que se recurre a soluciones especializadas:
-*   **Percona XtraBackup:** Estándar de la industria de código abierto.
-*   **MySQL Enterprise Backup:** Herramienta comercial oficial de Oracle.
+
+Permite copiar los archivos físicos mientras el servidor continúa procesando transacciones en producción (entornos 24/7). La edición gratuita de MySQL (*Community Edition*) no incluye una herramienta nativa para copias físicas en caliente, por lo que se recurre a soluciones especializadas: \* **Percona XtraBackup:** Estándar de la industria de código abierto. \* **MySQL Enterprise Backup:** Herramienta comercial oficial de Oracle.
 
 Estas herramientas copian los archivos `.ibd` y, simultáneamente, monitorizan en segundo plano los *Redo Logs* de InnoDB para capturar todas las transacciones que ocurren durante el proceso de copia.
 
 ### Fases de trabajo con Percona XtraBackup:
-1.  **Backup:** Copia los datos en caliente.
-    ```bash
-    xtrabackup --backup --target-dir=/backup/completa
-    ```
-2.  **Prepare:** Aplica los *Redo Logs* capturados sobre los archivos copiados para dejarlos en un estado transaccionalmente consistente (equivale a la recuperación tras caída de InnoDB).
-    ```bash
-    xtrabackup --prepare --target-dir=/backup/completa
-    ```
-3.  **Restore:** Con el servicio MySQL detenido y `/var/lib/mysql` vacío, devuelve los archivos preparados a su ubicación original y corrige permisos (`chown -R mysql:mysql`).
-    ```bash
-    sudo systemctl stop mysql
-    xtrabackup --copy-back --target-dir=/backup/completa
-    sudo chown -R mysql:mysql /var/lib/mysql
-    sudo systemctl start mysql
-    ```
+
+1.  **Backup:** Copia los datos en caliente. `bash     xtrabackup --backup --target-dir=/backup/completa`
+2.  **Prepare:** Aplica los *Redo Logs* capturados sobre los archivos copiados para dejarlos en un estado transaccionalmente consistente (equivale a la recuperación tras caída de InnoDB). `bash     xtrabackup --prepare --target-dir=/backup/completa`
+3.  **Restore:** Con el servicio MySQL detenido y `/var/lib/mysql` vacío, devuelve los archivos preparados a su ubicación original y corrige permisos (`chown -R mysql:mysql`). `bash     sudo systemctl stop mysql     xtrabackup --copy-back --target-dir=/backup/completa     sudo chown -R mysql:mysql /var/lib/mysql     sudo systemctl start mysql`
 
 # Comparativa: Copia Lógica vs. Copia Física
 
 | Característica | Copia Lógica | Copia Física |
-| :--- | :--- | :--- |
+|:-----------------------|:-----------------------|:-----------------------|
 | **Contenido copiado** | Definiciones SQL (DDL) y registros (DML). | Archivos binarios internos del SGBD. |
 | **Formato** | Texto plano (`.sql`, `.csv`, `.json`). | Binario propietario del motor. |
 | **Legibilidad humana** | Alta (editable con herramientas de texto). | Nula directamente. |
@@ -203,9 +193,9 @@ Estas herramientas copian los archivos `.ibd` y, simultáneamente, monitorizan e
 | **Escalabilidad (Bases de datos grandes)** | Poco eficiente a partir de decenas/cientos de GB. | Óptima para bases de datos de cientos de GB o TB. |
 
 ## Analogía de la Biblioteca
-*   **Copia Lógica:** Es tener un inventario escrito con el texto de todos los libros y los planos para construir las estanterías. Si la biblioteca arde, tendrás que comprar madera, construir las estanterías y volver a imprimir cada libro (lento, pero puedes hacerlo en otro edificio de otro país).
-*   **Copia Física:** Es hacer una clonación exacta de todo el edificio con los libros ya colocados en sus estanterías. Si ocurre un desastre, simplemente abres las puertas del edificio clonado (instantáneo, pero requiere el mismo terreno y estructura).
 
+-   **Copia Lógica:** Es tener un inventario escrito con el texto de todos los libros y los planos para construir las estanterías. Si la biblioteca arde, tendrás que comprar madera, construir las estanterías y volver a imprimir cada libro (lento, pero puedes hacerlo en otro edificio de otro país).
+-   **Copia Física:** Es hacer una clonación exacta de todo el edificio con los libros ya colocados en sus estanterías. Si ocurre un desastre, simplemente abres las puertas del edificio clonado (instantáneo, pero requiere el mismo terreno y estructura).
 
 # Gestión de Usuarios, Roles y Privilegios
 
@@ -214,35 +204,23 @@ En MySQL, toda la información de seguridad se almacena en la base de datos del 
 ## Alcance según el tipo de copia
 
 | Elemento Copiado | Copia Lógica (1 BBDD) | Copia Lógica (`--all-databases`) | Copia Física Completa |
-| :--- | :---: | :---: | :---: |
+|:-----------------|:----------------:|:----------------:|:----------------:|
 | **Datos y estructura de la BBDD** | Sí | Sí | Sí |
 | **Rutinas, Triggers y Eventos** | Con flags (`--routines`, etc.) | Con flags (`--routines`, etc.) | Sí |
 | **Usuarios, Roles y Privilegios** | **No** | **Sí** | **Sí** |
 | **Configuración del servidor (`my.cnf`)** | **No** | **No** | **No** (Copia manual) |
 
 ## Comandos para respaldar y auditar seguridad
-1.  **Volcado lógico de toda la instancia:**
-    ```bash
-    mysqldump -u root -p --single-transaction --routines --triggers --events --all-databases > backup_instancia_completa.sql
-    ```
-2.  **Uso de MySQL Shell (Recomendado en MySQL 8.x):**
-    La utilidad moderna `mysqlsh` permite exportar instancias o solo usuarios de forma paralela y segura:
-    ```javascript
-    // Dentro de MySQL Shell (modo JS)
-    util.dumpInstance("/backup/instancia_shell", {threads: 4})
-    ```
-3.  **Extracción manual de DDL de cuentas:**
-    ```sql
-    SHOW CREATE USER 'profesor'@'localhost';
-    SHOW GRANTS FOR 'profesor'@'localhost';
-    ```
-> **Precaución entre versiones:** Nunca restaures tablas internas de la base de datos `mysql` (como `mysql.user`) mediante volcados físicos o SQL directos entre versiones mayores distintas (ej. de MySQL 5.7 a MySQL 8.4), ya que la estructura de las tablas del diccionario de datos cambia y corromperás el sistema de autenticación. Usa `mysqlpump`, `MySQL Shell` o sentencias `CREATE USER`/`GRANT`.
+
+1.  **Volcado lógico de toda la instancia:** `bash     mysqldump -u root -p --single-transaction --routines --triggers --events --all-databases > backup_instancia_completa.sql`
+2.  **Uso de MySQL Shell (Recomendado en MySQL 8.x):** La utilidad moderna `mysqlsh` permite exportar instancias o solo usuarios de forma paralela y segura: `javascript     // Dentro de MySQL Shell (modo JS)     util.dumpInstance("/backup/instancia_shell", {threads: 4})`
+3.  **Extracción manual de DDL de cuentas:** `sql     SHOW CREATE USER 'profesor'@'localhost';     SHOW GRANTS FOR 'profesor'@'localhost';` \> **Precaución entre versiones:** Nunca restaures tablas internas de la base de datos `mysql` (como `mysql.user`) mediante volcados físicos o SQL directos entre versiones mayores distintas (ej. de MySQL 5.7 a MySQL 8.4), ya que la estructura de las tablas del diccionario de datos cambia y corromperás el sistema de autenticación. Usa `mysqlpump`, `MySQL Shell` o sentencias `CREATE USER`/`GRANT`.
 
 # Métricas de Continuidad de Negocio: RTO y RPO
 
 El diseño técnico de las copias de seguridad responde directamente a dos indicadores financieros y operativos definidos por la dirección de la empresa:
 
-```
+```         
    [Último Backup]          [Fallo / Incidente]          [Servicio Restaurado]
 ----------|--------------------------|-----------------------------|------------> Tiempo
           |<--------- RPO ---------->|<----------- RTO ----------->|
@@ -251,16 +229,18 @@ El diseño técnico de las copias de seguridad responde directamente a dos indic
 ```
 
 ## RTO (*Recovery Time Objective* - Objetivo de Tiempo de Recuperación)
-*   **Pregunta clave:** *¿Cuánto tiempo máximo puede estar detenido el servicio sin causar un daño inaceptable al negocio?*
-*   **Qué abarca:** No es solo el tiempo de ejecutar el comando de restauración. Incluye la detección del fallo, el diagnóstico, el aprovisionamiento de hardware/servidor, la transferencia y restauración de la copia, la verificación de integridad y la reconexión de las aplicaciones.
-*   **Impacto técnico:** Un RTO bajo (ej. 15 minutos) descarta las copias lógicas en bases de datos grandes y exige copias físicas o réplicas en espera (*Failover*).
+
+-   **Pregunta clave:** *¿Cuánto tiempo máximo puede estar detenido el servicio sin causar un daño inaceptable al negocio?*
+-   **Qué abarca:** No es solo el tiempo de ejecutar el comando de restauración. Incluye la detección del fallo, el diagnóstico, el aprovisionamiento de hardware/servidor, la transferencia y restauración de la copia, la verificación de integridad y la reconexión de las aplicaciones.
+-   **Impacto técnico:** Un RTO bajo (ej. 15 minutos) descarta las copias lógicas en bases de datos grandes y exige copias físicas o réplicas en espera (*Failover*).
 
 ## RPO (*Recovery Point Objective* - Objetivo de Punto de Recuperación)
-*   **Pregunta clave:** *¿Cuánta información (medida en tiempo de operaciones) estamos dispuestos a perder tras un desastre?*
-*   **Relación con la frecuencia de respaldo:**
+
+-   **Pregunta clave:** *¿Cuánta información (medida en tiempo de operaciones) estamos dispuestos a perder tras un desastre?*
+-   **Relación con la frecuencia de respaldo:**
 
 | RPO Objetivo | Estrategia Técnica Requerida |
-| :--- | :--- |
+|:------------------|:--------------------------------------------------|
 | **24 horas** | 1 copia completa diaria (ej. a medianoche). |
 | **1 hora** | Copias incrementales/diferenciales horarias o archivado horario de logs. |
 | **5 minutos** | Envío continuo/frecuente de *Binary Logs* hacia almacenamiento externo. |
@@ -269,14 +249,16 @@ El diseño técnico de las copias de seguridad responde directamente a dos indic
 # Binary Logs (Binlogs) y Recuperación a un Punto en el Tiempo (PITR)
 
 ## ¿Qué son los Binary Logs?
+
 Los **Binary Logs** son archivos secuenciales donde MySQL registra todos los eventos que modifican los datos o la estructura de las bases de datos (`INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`). Las consultas de lectura (`SELECT`) no se registran.
 
-*   **Diferencia clave:** No deben confundirse con los *Redo Logs* (`#innodb_redo/`). Los *Redo Logs* son internos del motor InnoDB para garantizar las propiedades ACID ante un corte de luz; los *Binary Logs* operan a nivel de servidor MySQL y sirven para **replicación** y **recuperación PITR**.
+-   **Diferencia clave:** No deben confundirse con los *Redo Logs* (`#innodb_redo/`). Los *Redo Logs* son internos del motor InnoDB para garantizar las propiedades ACID ante un corte de luz; los *Binary Logs* operan a nivel de servidor MySQL y sirven para **replicación** y **recuperación PITR**.
 
 ## Administración y Formatos de Binlogs
+
 Por defecto, en MySQL 8.x los *Binary Logs* vienen activados y tienen un periodo de retención de **30 días** (`2592000` segundos) desde su rotación/escritura.
 
-```sql
+``` sql
 -- Verificar si están activos
 SHOW VARIABLES LIKE 'log_bin';
 
@@ -298,12 +280,14 @@ FLUSH BINARY LOGS;
 ```
 
 ### Formatos de registro (`binlog_format`):
+
 1.  **`STATEMENT`:** Registra la sentencia SQL literal (ej. `UPDATE precios SET valor = valor * 1.1;`). Ocupa poco espacio, pero puede causar inconsistencias si la consulta usa funciones no deterministas (`NOW()`, `UUID()`, `RAND()`).
 2.  **`ROW` (Predeterminado en MySQL 8.x):** Registra el estado exacto de cada fila antes y después de la modificación. Es el formato más seguro y preciso para replicación y PITR, aunque genera archivos más grandes.
 3.  **`MIXED`:** Utiliza `STATEMENT` por defecto y cambia automáticamente a `ROW` cuando detecta operaciones no deterministas.
 
 ### Inspección desde la terminal (`mysqlbinlog`):
-```bash
+
+``` bash
 # Leer contenido general
 sudo mysqlbinlog /var/lib/mysql/binlog.000001
 
@@ -312,66 +296,147 @@ sudo mysqlbinlog --base64-output=DECODE-ROWS -vv /var/lib/mysql/binlog.000001
 ```
 
 ## PITR (*Point-In-Time Recovery*)
+
 El **PITR** es la técnica que permite restaurar una base de datos al estado exacto en el que se encontraba en un segundo determinado del pasado, combinando una **copia de seguridad base** con la reproducción selectiva de los **Binary Logs** posteriores.
 
+El binary log (*binlog*) de MySQL registra los cambios en los datos y la estructura para replicación y recuperación (point-in-time recovery). Cada evento ocupa un rango de bytes dentro del archivo binario y se lee de arriba abajo siguiendo el encadenamiento de posiciones.
+
+### Cómo leer y entender las posiciones (# at y end_log_pos)
+
+Las posiciones son offsets en bytes contados desde el inicio del archivo de binlog:
+
+```         
+BEGIN
+/*!*/;
+# at 332
+#261129 12:01:33 server id 1  end_log_pos 399 CRC32 0xee959ad6  Table_map: `academia_copias`.`notas` mapped to number 115
+# has_generated_invisible_primary_key=0
+# at 399
+#261129 12:01:33 server id 1  end_log_pos 465 CRC32 0x30ccd094  Update_rows: table id 115 flags: STMT_END_F
+### UPDATE `academia_copias`.`notas`
+### WHERE
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @3=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @4=7.00 /* DECIMAL(4,2) meta=1026 nullable=1 is_null=0 */
+### SET
+###   @1=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @3=1 /* INT meta=0 nullable=0 is_null=0 */
+###   @4=8.25 /* DECIMAL(4,2) meta=1026 nullable=1 is_null=0 */
+# at 465
+#261129 12:01:33 server id 1  end_log_pos 532 CRC32 0x8db83d0a  Table_map: `academia_copias`.`notas` mapped to number 115
+# has_generated_invisible_primary_key=0
+# at 532
+#261129 12:01:33 server id 1  end_log_pos 582 CRC32 0xf6feb257  Write_rows: table id 115 flags: STMT_END_F
+### INSERT INTO `academia_copias`.`notas`
+### SET
+###   @1=6 /* INT meta=0 nullable=0 is_null=0 */
+###   @2=4 /* INT meta=0 nullable=0 is_null=0 */
+###   @3=2 /* INT meta=0 nullable=0 is_null=0 */
+###   @4=9.50 /* DECIMAL(4,2) meta=1026 nullable=1 is_null=0 */
+# at 582
+#261129 12:01:33 server id 1  end_log_pos 613 CRC32 0x78304c75  Xid = 180
+COMMIT/*!*/;
+# at 613
+#261129 12:03:05 server id 1  end_log_pos 692 CRC32 0x150de5c9  Anonymous_GTID  last_committed=1        sequence_number=2     rbr_only=yes    original_committed_timestamp=1795953785086983   immediate_commit_timestamp=1795953785086983   transaction_length=486
+```
+
+|  |  |  |
+|---------------|---------------|------------------------------------------|
+| **Rango de bytes** | **Evento / bloque** | **Qué representa** |
+| Inicio del evento → `399` | `Table_map` (`id 115`) | Asocia `academia_copias.notas` al ID numérico temporal `115` para este binlog. |
+| `399` → `465` | `Update_rows` (`id 115`) | Modifica una fila existente: cambia la columna `@4` de `7.00` a `8.25`. |
+| `465` → `532` | `Table_map` (`id 115`) | Vuelve a mapear `academia_copias.notas` como `115` antes del siguiente evento de fila. |
+| `532` → `582` | `Write_rows` (`id 115`) | Inserta una fila nueva con los valores `@1=6`, `@2=4`, `@3=2`, `@4=9.50`. |
+| `582` → `613` | `Xid = 180` (`COMMIT`) | Confirma toda la transacción en el motor y cierra el bloque en el byte `613`. |
+
+El truco está en entender que `BEGIN/*!*/;` **no tiene su propia cabecera `# at ...`**, sino que es una representación textual generada por `mysqlbinlog` dentro del evento anterior (normalmente un `Query_event` o `Gtid_event` / `Anonymous_GTID` previo). La posición real donde empieza el bloque visible de eventos de esta transacción en este ejemplo es **`# at 332`**.
+
+#### Cómo localizar el inicio real de una transacción en la salida de `mysqlbinlog`
+
+1.  **Busca el cierre de la transacción anterior (`COMMIT/*!*/;` / `Xid = ...`) o el marcador de inicio de transacción:**
+
+    -   En las versiones modernas de MySQL con GTID o `Anonymous_GTID`, la transacción suele arrancar con un evento `GTID` / `Anonymous_GTID` (que trae `transaction_length`), seguido internamente por el `BEGIN/*!*/;` impreso por `mysqlbinlog`.
+
+    -   Justo después aparecen los eventos de datos (`Table_map`, `Write_rows`, `Update_rows`, `Delete_rows`) y la transacción termina en `Xid = ...` + `COMMIT/*!*/;`.
+
+2.  **Usa la primera línea `# at <posición>` del bloque de cambios como referencia segura:**
+
+    -   En tu ejemplo, `BEGIN/*!*/;` aparece justo encima de `# at 332` (`Table_map` hasta `end_log_pos 399`).
+
+    -   Si quieres cortar **antes** de esta transacción sin dejarla a medias, toma la posición del evento que abre la transacción (`Anonymous_GTID` / `GTID` si está visible, o el inicio de la transacción anterior como `# at 332` si no se imprimió la cabecera previa).
+
+### Límites exactos de esta transacción en tu fragmento
+
+-   **Antes de `# at 332` (`BEGIN/*!*/;`):** `mysqlbinlog` muestra `BEGIN/*!*/;` como texto auxiliar del evento anterior; aquí aún no ha terminado la cabecera previa.
+
+-   **Inicio visible de operaciones (`# at 332`):** arranca el primer `Table_map` (`332` → `399`), seguido del `Update_rows` (`399` → `465`), el segundo `Table_map` (`465` → `532`) y el `Write_rows` (`532` → `582`).
+
+-   **Cierre de la transacción (`# at 582` → `end_log_pos 613`):** el evento `Xid = 180` con `COMMIT/*!*/;` cierra la transacción en el byte **`613`**, donde empieza el siguiente evento (`# at 613`).
+
+### Regla rápida 
+
+-   **No te fíes de `BEGIN/*!*/;` como si fuera un evento independiente con `end_log_pos` propio:** es solo una línea de contexto que imprime `mysqlbinlog`.
+
+-   **Para delimitar transacciones completas:** apóyate siempre en los pares **`Anonymous_GTID` / `GTID` (inicio)** ↔ **`Xid = ...` / `COMMIT/*!*/;` (fin)** y en sus valores de `# at` y `end_log_pos`.
+
+-   Para saber si dos cambios en el **binary log** (binlog) pertenecen a la **misma transacción** o a **dos transacciones distintas**, revisa dónde aparecen los marcadores de cierre (`Xid = ...` o `COMMIT/*!*/;`) y de inicio (`Anonymous_GTID` / `GTID` / `BEGIN`).
+
+    Si entre dos cambios **no** hay un cierre de transacción (`Xid` o `COMMIT`) ni un nuevo inicio de transacción (`Anonymous_GTID` / `GTID`), **pertenecen a la misma transacción**.
+
 ### Caso de Uso Práctico: Eliminación accidental de tabla
-*   **00:00:** Se realiza copia completa (`--single-transaction --master-data=2` o `--source-data=2` en MySQL 8.4, que anota en el archivo SQL la posición exacta del binlog en ese instante, ej. `binlog.000005`, posición `154`).
-*   **08:00 - 10:29:** Operación normal (matrículas, notas, altas).
-*   **10:30:** Un administrador ejecuta por error `DROP TABLE matriculas;`.
+
+-   **00:00:** Se realiza copia completa (`--single-transaction --master-data=2` o `--source-data=2` en MySQL 8.4, que anota en el archivo SQL la posición exacta del binlog en ese instante, ej. `binlog.000005`, posición `154`).
+-   **08:00 - 10:29:** Operación normal (matrículas, notas, altas).
+-   **10:30:** Un administrador ejecuta por error `DROP TABLE matriculas;`.
 
 ### Procedimiento de recuperación PITR:
-1.  **Localizar el instante del desastre en el Binlog:**
-    ```bash
-    sudo mysqlbinlog --base64-output=DECODE-ROWS -vv /var/lib/mysql/binlog.000005 | grep -C 5 -i "DROP TABLE"
-    ```
-    *Supongamos que detectamos que la sentencia destructiva comienza en la posición `89420` (o a las `10:30:02`).*
 
-2.  **Restaurar la copia completa de las 00:00:**
-    ```bash
-    mysql -u root -p < backup_0000.sql
-    ```
+1.  **Localizar el instante del desastre en el Binlog:** `bash     sudo mysqlbinlog --base64-output=DECODE-ROWS -vv /var/lib/mysql/binlog.000005 | grep -C 5 -i "DROP TABLE"` *Supongamos que detectamos que la sentencia destructiva comienza en la posición `89420` (o a las `10:30:02`).*
+
+2.  **Restaurar la copia completa de las 00:00:** `bash     mysql -u root -p < backup_0000.sql`
 
 3.  **Reproducir los eventos desde la copia hasta justo antes del error:**
-    ```bash
+
+    ``` bash
     # Utilizando posiciones exactas (método más preciso)
     sudo mysqlbinlog --start-position=154 --stop-position=89420 /var/lib/mysql/binlog.000005 | mysql -u root -p
 
     # Alternativa utilizando marcas de tiempo
     sudo mysqlbinlog --start-datetime="2026-11-26 00:00:00" --stop-datetime="2026-11-26 10:29:59" /var/lib/mysql/binlog.000005 | mysql -u root -p
     ```
+
     *(Nota: Si hubo rotación de logs, se pasan todos los archivos secuencialmente: `binlog.000005 binlog.000006 ...`).*
 
 4.  **Verificación y nuevo respaldo:** Comprobar que la tabla `matriculas` está intacta con los datos de las 10:29 y realizar una copia de seguridad inmediata.
 
----
+------------------------------------------------------------------------
 
 # Diseño de un Plan de Copias de Seguridad Empresarial
 
 Un plan de copias de seguridad profesional debe documentar el **qué, cuándo, dónde, cómo y quién** de los respaldos, apoyándose en estándares de la industria:
 
 ## La Regla 3-2-1-1-0
-Evolución moderna de la clásica regla 3-2-1 para protegerse frente a fallos físicos y *ransomware*:
-*   **3 copias** de los datos (1 original en producción + 2 copias de seguridad).
-*   **2 medios** o tecnologías de almacenamiento distintas (ej. almacenamiento NVMe local + servidor NAS/SAN).
-*   **1 copia externa (*Off-site*)** ubicada geográficamente fuera del centro de datos principal (ej. nube pública AWS S3, Azure Blob Storage o sede remota).
-*   **1 copia inmutable o desconectada (*Air-gapped* / WORM):** Configurada con políticas *Write Once, Read Many* (como S3 Object Lock) para que ni siquiera un atacante con credenciales de administrador pueda borrarla o cifrarla.
-*   **0 errores** verificados mediante pruebas periódicas de restauración automatizadas.
 
-## Ejemplo de Planificación Semanal (RPO < 5 min, RTO < 1 hora)
-*   **Domingos (02:00):** Copia física completa en caliente (`xtrabackup --backup`).
-*   **Lunes a Sábado (02:00):** Copia física incremental en caliente basada en la copia anterior.
-*   **Diariamente (04:00):** Copia lógica (`mysqldump` o `mysqlsh`) de esquemas críticos para facilitar recuperaciones granulares rápidas de tablas individuales.
-*   **Continuamente (Tiempo real / cada 5 min):** Sincronización de los *Binary Logs* hacia almacenamiento externo inmutable.
-*   **Mensualmente:** Simulacro de desastre en servidor de preproducción para medir el RTO real y validar la integridad de las copias.
+Evolución moderna de la clásica regla 3-2-1 para protegerse frente a fallos físicos y *ransomware*: \* **3 copias** de los datos (1 original en producción + 2 copias de seguridad). \* **2 medios** o tecnologías de almacenamiento distintas (ej. almacenamiento NVMe local + servidor NAS/SAN). \* **1 copia externa (*Off-site*)** ubicada geográficamente fuera del centro de datos principal (ej. nube pública AWS S3, Azure Blob Storage o sede remota). \* **1 copia inmutable o desconectada (*Air-gapped* / WORM):** Configurada con políticas *Write Once, Read Many* (como S3 Object Lock) para que ni siquiera un atacante con credenciales de administrador pueda borrarla o cifrarla. \* **0 errores** verificados mediante pruebas periódicas de restauración automatizadas.
 
----
+## Ejemplo de Planificación Semanal (RPO \< 5 min, RTO \< 1 hora)
+
+-   **Domingos (02:00):** Copia física completa en caliente (`xtrabackup --backup`).
+-   **Lunes a Sábado (02:00):** Copia física incremental en caliente basada en la copia anterior.
+-   **Diariamente (04:00):** Copia lógica (`mysqldump` o `mysqlsh`) de esquemas críticos para facilitar recuperaciones granulares rápidas de tablas individuales.
+-   **Continuamente (Tiempo real / cada 5 min):** Sincronización de los *Binary Logs* hacia almacenamiento externo inmutable.
+-   **Mensualmente:** Simulacro de desastre en servidor de preproducción para medir el RTO real y validar la integridad de las copias.
+
+------------------------------------------------------------------------
 
 # Compatibilidad y Herramientas entre Motores SQL
 
 Aunque los conceptos teóricos (copia lógica/física, completa/incremental, RTO/RPO y PITR) son universales en el mundo de las bases de datos relacionales, cada SGBD implementa sus propias herramientas y nomenclaturas:
 
 | Característica / Concepto | MySQL / MariaDB | PostgreSQL | Microsoft SQL Server | Oracle Database |
-| :--- | :--- | :--- | :--- | :--- |
+|:--------------|:--------------|:--------------|:--------------|:--------------|
 | **Copia Lógica** | `mysqldump`, `mariadb-dump`, `mysqlsh` (`util.dumpInstance`) | `pg_dump` (1 BBDD), `pg_dumpall` (instancia completa) | `sqlpackage` (`.bacpac`), Generación de scripts SSMS | **Oracle Data Pump** (`expdp` / `impdp`) |
 | **Copia Física en Caliente (Nativa/Estándar)** | **Percona XtraBackup**, `mariadb-backup`, MySQL Enterprise Backup | `pg_basebackup`, **pgBackRest**, **Barman** | Comando nativo `BACKUP DATABASE ... TO DISK` (soporta Full, Differential, Log) | **RMAN** (*Recovery Manager*) |
 | **Registros de Transacciones para PITR** | **Binary Logs** (`binlog.00000x`) | **WAL** (*Write-Ahead Logging* - archivos en `pg_wal/`) | **Transaction Log** (`.ldf` / backups `.trn`) | **Archived Redo Logs** |
@@ -379,5 +444,6 @@ Aunque los conceptos teóricos (copia lógica/física, completa/incremental, RTO
 | **Copia Física en Frío** | Detener servicio + copiar `datadir` (`/var/lib/mysql`) | Detener servicio + copiar `PGDATA` (`/var/lib/postgresql/...`) | Detener servicio + copiar archivos `.mdf` y `.ldf` | `SHUTDOWN IMMEDIATE` + copiar Datafiles, Controlfiles y Redo Logs |
 
 ## Notas clave de compatibilidad entre motores:
-*   **Portabilidad entre distintos motores (ej. migrar de MySQL a PostgreSQL):** Las copias físicas son **100% incompatibles** entre distintos fabricantes (e incluso entre MySQL 8.x y MariaDB 10.x/11.x debido a divergencias en el formato interno de InnoDB). Para migrar entre motores distintos se debe utilizar obligatoriamente una **copia lógica** en formato estándar (CSV o SQL compatible ANSI) o herramientas ETL/migración especializadas (como *pgLoader* o *AWS DMS*).
-*   **Diferencias en licenciamiento:** Mientras que **PostgreSQL** incluye de forma gratuita y nativa herramientas empresariales para copias físicas en caliente (`pg_basebackup`) y archivado continuo de WAL, **MySQL** delega la copia física en caliente gratuita a terceros de código abierto como *Percona XtraBackup* (aunque MariaDB sí incluye `mariadb-backup` de serie).
+
+-   **Portabilidad entre distintos motores (ej. migrar de MySQL a PostgreSQL):** Las copias físicas son **100% incompatibles** entre distintos fabricantes (e incluso entre MySQL 8.x y MariaDB 10.x/11.x debido a divergencias en el formato interno de InnoDB). Para migrar entre motores distintos se debe utilizar obligatoriamente una **copia lógica** en formato estándar (CSV o SQL compatible ANSI) o herramientas ETL/migración especializadas (como *pgLoader* o *AWS DMS*).
+-   **Diferencias en licenciamiento:** Mientras que **PostgreSQL** incluye de forma gratuita y nativa herramientas empresariales para copias físicas en caliente (`pg_basebackup`) y archivado continuo de WAL, **MySQL** delega la copia física en caliente gratuita a terceros de código abierto como *Percona XtraBackup* (aunque MariaDB sí incluye `mariadb-backup` de serie).
