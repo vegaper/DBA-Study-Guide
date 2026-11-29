@@ -1,0 +1,418 @@
+---
+title: "Usuarios, Roles y Gestión de Permisos en PostgreSQL"
+format: html
+---
+
+# Fundamentos de Seguridad: Autenticación vs. Autorización
+
+En la administración de PostgreSQL, la seguridad se articula en dos fases secuenciales:
+
+- **Autenticación (¿Quién eres?):** Proceso mediante el cual el motor verifica la identidad de un cliente basándose en el archivo de configuración `pg_hba.conf` (que determina qué métodos de autenticación se permiten según la IP, el usuario y la base de datos) y las credenciales presentadas (contraseña, certificados SSL, GSSAPI, etc.).
+
+- **Autorización (¿Qué puedes hacer?):** Una vez verificada la identidad y permitida la conexión, el motor comprueba en los catálogos del sistema si el rol dispone de los privilegios necesarios para ejecutar la sentencia SQL solicitada sobre el objeto correspondiente.
+
+```         
++------------------+     1. Autenticación (pg_hba.conf)    +-------------------+
+|   Cliente SQL    | ------------------------------------> |   PostgreSQL      |
+|    'ana'         |                                       | (pg_shadow, etc.) |
++------------------+                                       +-------------------+
+                                                                     |
+                                                                     | 2. Autorización
+                                                                     v
+                                                           +-------------------+
+                                                           | Valida permisos   |
+                                                           | sobre el objeto   |
+                                                           +-------------------+
+```
+
+
+
+# La Identidad Basada en Roles (Roles de Base de Datos)
+
+A diferencia de MySQL, donde existe una distinción estricta y bidimensional entre usuarios (`'usuario'@'host'`) y roles (añadidos en la versión 8.0), **en PostgreSQL el concepto de usuario y rol están unificados**. 
+
+En PostgreSQL, **un rol es la única entidad de seguridad**. Un usuario no es más que un rol que tiene la propiedad de inicio de sesión (`LOGIN`).
+
+| Componente | Definición | Ejemplo |
+|:---|:---|:---|
+| **Nombre del Rol** | Nombre único de la entidad en todo el clúster. | `'ana'`, `'museo_app'` |
+| **Atributos de Conexión** | Propiedades binarias asociadas al rol que determinan si puede conectarse, crear bases de datos, etc. | `LOGIN`, `CREATEROLE`, `SUPERUSER` |
+
+> **Implicación clave:** Al no existir la componente `@'host'` en la definición interna del rol dentro de PostgreSQL, el control sobre **desde dónde** se puede conectar una cuenta se delega completamente al archivo de configuración de red del servidor: el archivo `pg_hba.conf`.
+
+## Tipos de Cuentas: Roles de Aplicación vs. Roles Humanos
+
+- **Roles de Aplicación / Servicios:** Cuentas creadas para sistemas o *backends* (PHP, Python, Node.js). Se crean con el atributo `LOGIN` y se les asigna estrictamente el esquema y las tablas necesarias aplicando el principio de mínimo privilegio.
+
+- **Roles Humanos (Desarrolladores / Administradores):** Cuentas asociadas a personas físicas. Se recomienda asignarles credenciales individuales (evitando el uso compartido del superusuario `postgres`) y estructurarlas mediante herencia de roles.
+
+## Control de Origen mediante `pg_hba.conf`
+
+En lugar de asociar el host al nombre de usuario en la creación, PostgreSQL filtra el acceso por red en el archivo `pg_hba.conf`:
+
+- `local`: Conexiones locales mediante archivos de socket UNIX.
+- `host`: Conexiones TCP/IP (tanto IPv4 como IPv6).
+- `hostssl`: Requiere obligatoriamente una conexión cifrada con SSL/TLS.
+
+Ejemplo de línea en `pg_hba.conf` para restringir la conexión de `museo_app` desde una subred específica usando contraseña (`scram-sha-256`):
+
+``` text
+# tipo  base        usuario     dirección-IP            método
+host    museo_db    museo_app   10.0.20.0/24            scram-sha-256
+```
+
+## Gestión del Ciclo de Vida de Roles (Usuarios)
+
+### Creación de Cuentas (CREATE ROLE / CREATE USER)
+
+En PostgreSQL, `CREATE USER` es simplemente un alias sintáctico de `CREATE ROLE` que incluye implícitamente el atributo `LOGIN`.
+
+``` sql
+-- Crear un rol con capacidad de login y contraseña cifrada (recomendado scram-sha-256)
+CREATE ROLE museo_app WITH LOGIN PASSWORD 'ClaveSegura123!';
+
+-- Alternativa usando la palabra clave USER
+CREATE USER museo_app WITH PASSWORD 'ClaveSegura123!';
+```
+::: nota importante
+Escribir la contraseña directamente en texto plano dentro de una sentencia SQL (CREATE ROLE ... PASSWORD '...') deja la credencial registrada en el historial del cliente (como .psql_history), en las vistas del sistema de auditoría y en los archivos de registros (logs) de PostgreSQL si la opción log_statement está activa.
+
+Para evitar esto en entornos reales y en la línea de comandos interactiva (psql), existen dos formas seguras de gestionar contraseñas:
+#### El metacomando \password en psql (Interactiva)
+En la interfaz interactiva psql, lo ideal es crear el rol sin especificar la contraseña en la sentencia SQL y, acto seguido, invocar el metacomando \password:
+```sql
+-- 1. Crear el rol con LOGIN pero sin incluir la contraseña en la sentencia SQL
+CREATE ROLE museo_app WITH LOGIN;
+
+-- 2. Asignar la contraseña de forma interactiva y segura
+\password museo_app
+```
+psql te pedirá la contraseña en una consulta oculta (prompt donde no se ven los caracteres mientras escribes).
+
+La contraseña se envía al servidor cifrada (según la configuración de password_encryption, habitualmente scram-sha-256).
+
+La credencial nunca queda guardada en el historial de comandos de psql ni se registra en texto plano en los logs del servidor.
+
+#### Pasar un Hash Precalculado (Para Scripts / Automatización)
+Si estás automatizando la creación de usuarios mediante scripts SQL (donde no hay una persona para responder a \password), la solución segura consiste en calcular previamente el hash de la contraseña (por ejemplo, con scram-sha-256) e indicar ese hash en el script:
+
+```sql
+-- La sentencia SQL solo contiene el hash de la clave, nunca la contraseña en texto plano
+CREATE ROLE museo_app WITH LOGIN PASSWORD 'SCRAM-SHA-256$4096:xyz...';
+```
+:::
+### Modificación de Cuentas (ALTER ROLE)
+
+``` sql
+-- Cambiar la contraseña de un rol
+ALTER ROLE ana WITH PASSWORD 'NuevaClave456!';
+
+-- Bloquear el acceso a una cuenta temporalmente (desactivar el login)
+ALTER ROLE ana NOLOGIN;
+
+-- Habilitar nuevamente el acceso
+ALTER ROLE ana LOGIN;
+```
+
+### Eliminación de Cuentas (DROP ROLE)
+
+``` sql
+-- Elimina el rol del clúster (falla si el rol es dueño de objetos activos)
+DROP ROLE ana;
+```
+
+# Configuración del Servidor para Acceso Remoto (`listen_addresses`)
+
+Por defecto, en muchas instalaciones, el demonio de PostgreSQL viene configurado para escuchar únicamente en la interfaz local (`localhost`) por motivos de seguridad.
+
+Si configuras el archivo `pg_hba.conf` para permitir conexiones externas pero el servidor no escucha en las interfaces de red adecuadas, la conexión será rechazada a nivel de red.
+
+## Pasos para habilitar conexiones externas:
+
+1.  **Editar el archivo `postgresql.conf`:** (Ubicado habitualmente en `/etc/postgresql/{version}/main/postgresql.conf` en sistemas basados en Debian/Ubuntu):
+
+``` sql
+# Modificar para escuchar en todas las interfaces de red (o especificar IPs concretas)
+listen_addresses = '*'
+```
+
+2.  **Configurar el archivo `pg_hba.conf`:** Asegurar que existen reglas `host` válidas que permitan autenticar a los usuarios desde las IPs externas deseadas mediante métodos seguros como `scram-sha-256`.
+
+3.  **Reiniciar el servicio PostgreSQL:** `sudo systemctl restart postgresql`
+
+4.  **Verificar puertos:** Asegurar que el puerto TCP `5432` está abierto en el cortafuegos del sistema (`ufw` o similar).
+
+# Clasificación de Privilegios: Base de Datos, Esquema y Objeto
+
+Los privilegios en PostgreSQL determinan qué operaciones puede realizar un rol sobre los diferentes objetos del sistema. A diferencia de MySQL, PostgreSQL introduce de forma nativa la capa de **Esquemas**, lo que añade un nivel intermedio de control.
+
+## Privilegios de Sistema (Atributos de Rol)
+
+No se aplican sobre objetos específicos mediante un `GRANT`, sino que son propiedades inherentes asignadas al rol al crearlo o modificarlo (`ALTER ROLE`):
+
+- **`SUPERUSER`:** Omite todas las comprobaciones de permisos (equivalente al `root` de MySQL, aunque se aconseja evitar su uso cotidiano).
+- **`CREATEDB`:** Permite al rol crear nuevas bases de datos.
+- **`CREATEROLE`:** Permite al rol crear, modificar y eliminar otros roles.
+- **`BYPASSRLS`:** Permite omitir las políticas de seguridad a nivel de fila (*Row Level Security*).
+
+## Privilegios de Objeto (Específicos mediante `GRANT`)
+
+Aplican sobre elementos concretos dentro de la base de datos:
+
+- **Nivel de Base de Datos (`ON DATABASE`):** `CREATE`, `CONNECT`, `TEMPORARY`.
+- **Nivel de Esquema (`ON SCHEMA`):** `CREATE`, `USAGE`. (El permiso `USAGE` sobre un esquema es obligatorio para que un usuario pueda siquiera ver o referenciar los objetos contenidos en él).
+- **Nivel de Tabla / Vista (`ON TABLE` o `ON ALL TABLES IN SCHEMA`):** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`.
+- **Nivel de Columna:** Al igual que en MySQL, PostgreSQL permite restringir privilegios a columnas específicas en sentencias `SELECT`, `INSERT` o `UPDATE`:
+  
+  ``` sql
+  GRANT SELECT (nombre, email), UPDATE (email) ON empresa.empleados TO soporte;
+  ```
+
+- **Nivel de Secuencia (`ON SEQUENCE`):** `USAGE`, `SELECT`, `UPDATE` (esencial para manejar campos autoincrementales o seriales).
+
+```         
+                          ┌─ Atributos Globales ────────► Permisos del sistema (SUPERUSER, CREATEDB)
+                          │
+ Privilegios en Postgres ─┼─ Bases de Datos (ON DATABASE) ► Conexión y creación (CONNECT, CREATE)
+                          │
+                          ├─ Esquemas (ON SCHEMA) ──────► Estructura de nombres (USAGE, CREATE)
+                          │
+                          ├─ Tablas (ON TABLE) ─────────► Datos y operaciones (SELECT, INSERT, UPDATE...)
+                          │
+                          └─ Columnas ──────────────────► Campos específicos (ej. UPDATE(email))
+```
+
+::: nota
+Conceptualmente, la distinción entre **Privilegio** y **Permiso** se mantiene:
+
+- **Privilegio:** Es la facultad abstracta definida por el motor PostgreSQL (por ejemplo, `SELECT`, `USAGE`, `CREATE`).
+- **Permiso:** Es la concesión efectiva de dicha facultad a un rol sobre un objeto específico mediante la sentencia `GRANT`.
+:::
+
+# Comandos DCL para la Gestión de Permisos
+
+La gestión del control de acceso se realiza mediante las sentencias DCL: `GRANT` y `REVOKE`.
+
+## Asignación de Permisos: `GRANT`
+
+La sintaxis general en PostgreSQL es:
+
+``` sql
+GRANT privilegio_1, privilegio_2 
+ON objeto 
+TO nombre_rol 
+[WITH GRANT OPTION];
+```
+
+### Ejemplos de Ámbitos:
+
+- **Base de Datos:** `GRANT CONNECT ON DATABASE empresa_db TO ana;`
+- **Esquema:** `GRANT USAGE, CREATE ON SCHEMA public TO ana;`
+- **Todas las tablas actuales de un esquema:** `GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO ana;`
+
+### La Opción de Delegación: `WITH GRANT OPTION`
+
+Permite que el rol receptor ceda a su vez esos mismos privilegios a terceros.
+
+``` sql
+-- Ana obtiene SELECT con capacidad de delegarlo
+GRANT SELECT ON empresa.empleados TO ana WITH GRANT OPTION;
+```
+
+## Revocación de Permisos: `REVOKE`
+
+Para retirar privilegios previamente concedidos:
+
+``` sql
+REVOKE privilegio_1, privilegio_2 
+ON objeto 
+FROM nombre_rol;
+```
+
+Ejemplo de revocación parcial:
+
+``` sql
+-- Quitar permisos de modificación manteniendo la lectura
+REVOKE UPDATE, DELETE ON empresa.empleados FROM ana;
+
+-- Revocar la opción de delegar permisos sin perder el acceso base
+REVOKE GRANT OPTION FOR SELECT ON empresa.empleados FROM ana;
+```
+
+::: nota
+## Otorgar permisos de UPDATE sin permiso de SELECT
+
+Al igual que en MySQL, **técnicamente es posible conceder `UPDATE` sin `SELECT`** en PostgreSQL:
+
+``` sql
+GRANT UPDATE (estado) ON empresa.empleados TO usuario_modificador;
+```
+
+### Consecuencias prácticas:
+- **Lo que SÍ puede hacer:** Ejecutar sentencias de actualización globales o con condiciones que no requieran leer los valores de las columnas protegidas.
+- **Lo que NO puede hacer:** Utilizar cláusulas `WHERE` que evalúen datos de columnas sobre las que no posee `SELECT`, ni realizar incrementos basados en el valor actual (ej. `salario = salario * 1.10`), ya que el motor denegará la lectura del dato necesario para la operación.
+:::
+
+# Gestión de Roles y Grupos (Herencia)
+
+En PostgreSQL, **los grupos no existen como entidades separadas**: los roles actúan simultáneamente como usuarios y como grupos. Para implementar la gestión basada en roles, se utiliza el mecanismo de **herencia de roles** (un rol puede ser miembro de otro rol).
+
+```         
+                  +--------------------+
+                  | Rol: rol_desarrollo|
+                  |  (SELECT, INSERT)  |
+                  +--------------------+
+                     /              \
+                    / (GRANT ... TO) \
+                   v                  v
+        +-------------------+  +-------------------+
+        |     Rol: ana      |  |   Rol: carlos     |
+        +-------------------+  +-------------------+
+```
+
+## Flujo Completo de Trabajo con Roles
+
+**Paso 1: Crear los Roles Contenedores**
+
+Se crean roles que no necesariamente necesitan el atributo `LOGIN` (actúan como perfiles o grupos).
+
+``` sql
+CREATE ROLE rol_desarrollo NOLOGIN;
+CREATE ROLE rol_lectura_analitica NOLOGIN;
+```
+
+**Paso 2: Asignar Privilegios al Rol Contenedor**
+
+``` sql
+-- Otorgar permisos sobre esquemas y tablas al rol de desarrollo
+GRANT USAGE ON SCHEMA public TO rol_desarrollo;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rol_desarrollo;
+```
+
+**Paso 3: Crear los Roles de Usuario y Asignar la Membresía**
+
+``` sql
+-- Crear el usuario humano
+CREATE USER ana WITH LOGIN PASSWORD 'ClaveSegura123!';
+
+-- Hacer que ana sea miembro del rol de desarrollo (por defecto con herencia activa)
+GRANT rol_desarrollo TO ana;
+```
+
+**Paso 4: Activación de Roles (`SET ROLE` / `SET SESSION AUTHORIZATION`)**
+
+A diferencia de MySQL 8.0 (donde los roles por defecto pueden requerir activación explícita), en PostgreSQL **la herencia de privilegios está activada por defecto** si el rol miembro se añadió con la propiedad predeterminada (`INHERIT`). 
+
+Si se creó el rol con `NOINHERIT`, el usuario deberá activar explícitamente el rol en su sesión para utilizar sus privilegios:
+
+``` sql
+-- Activar temporalmente el rol durante la sesión
+SET ROLE rol_desarrollo;
+
+-- Volver al rol original del usuario
+RESET ROLE;
+```
+
+# Auditoría e Inspección de Seguridad
+
+Para inspeccionar los permisos, esquemas y roles en PostgreSQL se utilizan consultas directas a los catálogos del sistema o los metacomandos del cliente `psql`.
+
+## Inspección con metacomandos en `psql`
+
+- Listar todos los roles del servidor y sus atributos: `\du`
+- Listar las bases de datos y sus dueños: `\l`
+- Listar las tablas y esquemas de la base de datos actual: `\dt` o `\d nombre_tabla` para ver permisos detallados de una tabla.
+
+## Consultas directas a las vistas del catálogo del sistema
+
+``` sql
+-- Listar todos los roles y sus atributos principales
+SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin 
+FROM pg_roles;
+
+-- Consultar los permisos específicos concedidos sobre tablas
+SELECT grantee, table_schema, table_name, privilege_type 
+FROM information_schema.role_table_grants 
+WHERE grantee = 'ana';
+```
+
+# Interacciones, Combinación y Resolución de Permisos en PostgreSQL
+
+El sistema de permisos de PostgreSQL es altamente robusto y se rige por principios claros de adición y evaluación jerárquica.
+
+## Naturaleza Acumulativa: Lógica Aditiva (OR)
+
+Los permisos en PostgreSQL son **estrictamente aditivos**. 
+
+$$\text{Permisos Efectivos} = \text{Permisos Directos} \cup \text{Rol Padre 1} \cup \text{Rol Padre 2} \cup \dots$$
+
+Si un usuario pertenece a varios roles o posee permisos directos combinados con membresías de roles, el sistema **suma todos los privilegios** disponibles. No existe el concepto de denegación explícita mediante un comando `DENY`.
+
+## Revocación en Vías Múltiples
+
+Si un usuario posee un privilegio tanto de forma directa como a través de un rol asignado, **revocar el permiso de forma directa no retirará el acceso** si este se sigue heredando mediante el rol.
+
+### Ejemplo:
+Si Ana tiene `SELECT` directo y también pertenece a `rol_analista` (que posee `SELECT`):
+
+``` sql
+REVOKE SELECT ON empresa.empleados FROM ana;
+```
+**Resultado:** Ana **sigue conservando el acceso** a través de la membresía en `rol_analista`. Es necesario revocar el permiso del rol o retirar al usuario de dicho rol para cortar el acceso de forma efectiva.
+
+## Jerarquía de Niveles y Esquemas
+
+La evaluación de privilegios sigue la estructura relacional de los objetos en PostgreSQL:
+
+$$
+\text{Base de Datos} \longrightarrow \text{Esquema} \longrightarrow \text{Tabla / Vista} \longrightarrow \text{Columna}
+$$
+
+- **Requisito del Esquema:** Un usuario puede tener permisos totales de `SELECT` e `INSERT` sobre una tabla, pero **si no posee el privilegio `USAGE` sobre el esquema** que contiene dicha tabla, la consulta fallará porque no podrá resolver la ruta del objeto.
+- **Herencia por defecto en nuevos objetos:** A diferencia de conceder permisos sobre tablas existentes, los permisos otorgados sobre un esquema no se propagan automáticamente a las *nuevas* tablas que se creen en el futuro, a menos que se configure el comportamiento por defecto mediante `ALTER DEFAULT PRIVILEGES`.
+
+## Cuadro Resumen de Reglas de Interacción
+
+| Escenario | Resultado Efectivo |
+|:---|:---|
+| **Rol A (`SELECT`) + Rol B (`INSERT`)** | El usuario hereda permisos de `SELECT` e `INSERT`. |
+| **Permiso Directo (`DELETE`) + Rol (`SELECT`)** | El usuario posee permisos de `DELETE` y `SELECT`. |
+| **Revocar Permiso Directo manteniendo un Rol activo** | El usuario **mantiene** el acceso heredado por el rol. |
+| **Falta de permiso `USAGE` en el Esquema** | **Error de acceso**. Impide interactuar con cualquier objeto dentro del esquema, aunque existan privilegios sobre la tabla. |
+| **Cambio de privilegios en un rol activo** | Los cambios de permisos sobre objetos se aplican **de forma inmediata** para todos los miembros del rol. |
+
+# Resumen de Buenas Prácticas
+
+1.  **Aplicar el Principio de Mínimo Privilegio:** Limitar estrictamente los permisos al esquema y tablas estrictamente necesarios, evitando otorgar privilegios amplios a nivel de base de datos completa.
+
+2.  **Uso sistemático de Roles (Grupos):** Administrar los permisos asignándolos a roles contenedores y añadiendo a los usuarios como miembros de estos, en lugar de gestionar permisos de forma individualizada.
+
+3.  **Seguridad en el acceso por red (`pg_hba.conf`):** Configurar autenticación robusta mediante `scram-sha-256`, evitando métodos inseguros o contraseñas en texto plano y restringiendo las IPs permitidas.
+
+4.  **Uso de Esquemas para Aislamiento:** Organizar los objetos lógicos de la aplicación en esquemas dedicados (`schema`) en lugar de saturar el esquema predeterminado `public`.
+
+5.  **Separación de cuentas de aplicación e interacción humana:** Utilizar credenciales independientes y sin privilegios de superusuario para los servicios backend.
+
+6.  **Configuración de privilegios por defecto (`ALTER DEFAULT PRIVILEGES`):** Automatizar la asignación de permisos para futuros objetos creados por cuentas de desarrolladores o migraciones.
+
+7.  **Restricción del Superusuario:** No utilizar la cuenta `postgres` para operaciones cotidianas de desarrollo o despliegues de aplicaciones.
+
+8.  **Auditoría periódica:** Revisar de forma regular los catálogos del sistema (`pg_roles`, `information_schema`) para identificar roles inactivos, huérfanos o con privilegios excesivos.
+
+9.  **Uso de conexiones cifradas (`hostssl`):** Forzar el uso de SSL/TLS en el archivo `pg_hba.conf` para todas las conexiones que transiten por redes no confiables.
+
+10. **Documentación de cambios:** Mantener un registro formal de la asignación de roles y políticas de seguridad para cumplir con los estándares de auditoría.
+
+11. **Actualización de versiones:** Mantener el motor de PostgreSQL actualizado para recibir parches críticos de seguridad y mejoras en los subsistemas de autenticación.
+
+12. **Rotación de contraseñas:** Establecer políticas periódicas de actualización de credenciales para los roles con acceso a datos sensibles.
+
+13. **Monitoreo de logs:** Habilitar y revisar los registros de actividad (`log_connections`, `log_disconnections`, `log_min_error_statement`) para detectar anomalías o intentos fallidos de acceso.
+
+14. **Uso de Row Level Security (RLS):** Implementar políticas de seguridad a nivel de fila cuando múltiples inquilinos (*tenants*) compartan la misma tabla pero deban mantenerse aislados lógicamente.
+
+15. **Segregación de entornos:** Mantener completamente aislados los entornos de desarrollo, pruebas y producción, garantizando que una credencial de pruebas no tenga jamás acceso al clúster productivo.
+
+------------------------------------------------------------------------
+
+![](images/permisos_fig1.jpg)

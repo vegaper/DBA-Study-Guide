@@ -70,6 +70,111 @@ CREATE USER 'museo_app'@'127.0.0.1' IDENTIFIED BY 'ClaveSegura123!';
 -- Crear cuenta para subred específica
 CREATE USER 'museo_app'@'10.0.20.0/24' IDENTIFIED BY 'ClaveSegura123!';
 ```
+::: extra
+En MySQL si ejecutas un `CREATE` o un `ALTER USER` pasando la contraseña en texto plano, esta quedará registrada en el historial del cliente (como .mysql_history).
+
+Para mitigar esto de forma interactiva en la consola de MySQL, se recomienda utilizar funciones de hash nativas o introducir la contraseña de forma controlada, aunque el método más seguro a nivel de servidor es evitar pasarla en texto plano cuando se automatiza o bien usar credenciales temporales que se rotan de inmediato.
+
+Para generar y utilizar un hash seguro en MySQL sin exponer la contraseña en texto plano dentro de tus scripts de despliegue, cuentas con dos estrategias principales basadas en el funcionamiento del plugin caching_sha2_password.
+
+Método 1: Capturar el hash generado por MySQL (Cláusula AS)
+El plugin caching_sha2_password de MySQL utiliza un formato interno cifrado que incluye un salt aleatorio (por ejemplo, comenzando por $A$005$...). La forma más limpia de obtener este hash exacto sin calcularlo manualmente es dejar que MySQL lo genere una vez y extraerlo:
+
+Crear un usuario temporal en un entorno seguro o local:
+
+```sql
+CREATE USER 'temp_user'@'localhost' IDENTIFIED WITH caching_sha2_password BY 'TuClaseMuySegura123!';
+```
+Extraer el hash exacto asignado por el servidor:
+Ejecuta el siguiente comando para ver la estructura exacta con la que se guardó:
+```sql
+SHOW CREATE USER 'temp_user'@'localhost';
+``` 
+Utilizar el hash en tu script de producción:
+Copia la cadena del hash resultante y utilízala en tus scripts definitivos con la cláusula AS, evitando que la contraseña en claro quede registrada:
+```sql
+CREATE USER 'museo_app'@'192.168.1.50' 
+IDENTIFIED WITH caching_sha2_password AS '$A$005$tu_hash_generado_aqui...';
+```
+Eliminar el usuario temporal:
+```sql
+DROP USER 'temp_user'@'localhost';
+```
+
+**Método 2: Transmisión segura mediante TLS/SSL (Recomendado)**
+Si tu script o herramienta de despliegue se conecta al servidor de base de datos a través de una conexión cifrada (TLS/SSL activa), puedes utilizar la cláusula estándar IDENTIFIED BY con total seguridad:
+```sql
+CREATE USER 'museo_app'@'192.168.1.50' 
+IDENTIFIED WITH caching_sha2_password BY 'TuClaseMuySegura123!';
+```
+Por qué es seguro: Gracias a que la capa de transporte está cifrada de extremo a extremo, la contraseña viaja protegida por la red y el propio motor se encarga de aplicar el hash criptográfico directamente en el almacenamiento interno de la tabla mysql.user, sin requerir cálculos manuales.
+
+Para comprobar si las conexiones activas a tu servidor MySQL están utilizando cifrado SSL/TLS, puedes realizar consultas directas desde la línea de comandos interactiva de MySQL (mysql).
+
+Aquí tienes los métodos principales para verificarlo en una sesión activa:
+
+1. Comprobar el estado SSL de tu conexión actual
+Puedes consultar las variables de estado de la sesión para ver si el canal de comunicación actual está cifrado:
+```sql
+SHOW STATUS LIKE 'Ssl_cipher';
+```
+-  Resultado seguro (Cifrado activo): Si la consulta devuelve el nombre de un algoritmo de cifrado (por ejemplo, DHE-RSA-AES128-GCM-SHA256 o TLS_AES_256_GCM_SHA384), significa que tu sesión actual va cifrada por TLS.
+
+-  Resultado inseguro (Sin cifrar): Si el valor devuelto está vacío (en blanco), significa que te has conectado en texto plano.
+
+2. Inspeccionar todas las conexiones activas en el servidor
+Si eres el administrador y quieres comprobar de un vistazo cómo se están conectando los diferentes usuarios al servidor (útil para auditar aplicaciones o clientes externos), puedes consultar la tabla de procesos:
+```sql
+SELECT id, user, host, db, command, state 
+FROM information_schema.processlist;
+```
+Para ver de forma detallada qué conexiones usan cifrado y cuáles no, puedes consultar la tabla de rendimiento (Performance Schema), que recopila información detallada de los canales de transporte de red:
+```sql
+SELECT 
+    thread_id, 
+    processlist_user AS usuario, 
+    processlist_host AS origen, 
+    ssl_cipher AS cifrado_ssl 
+FROM performance_schema.threads 
+WHERE processlist_user IS NOT NULL;
+```
+Para exigir que todos los usuarios se conecten obligatoriamente mediante conexiones cifradas por SSL/TLS en MySQL, debes configurar tanto la directiva de requerimiento global a nivel de servidor como la restricción individual por cuenta.
+
+Aquí tienes los pasos detallados para implementarlo de forma segura:
+
+Paso 1: Asegurar que los certificados SSL están activos en el servidor
+Por defecto, MySQL genera certificados autofirmados automáticamente al iniciar si no se especifica lo contrario, pero para entornos de producción se recomienda utilizar certificados propios válidos. Puedes comprobar si el soporte SSL está habilitado ejecutando:
+```sql
+SHOW VARIABLES LIKE 'have_ssl';
+```
+Si el resultado es YES, el servidor soporta conexiones cifradas.
+
+Paso 2: Exigir SSL a nivel de cuenta de usuario (Modo Estándar)
+En MySQL, el requerimiento de SSL se gestiona de forma nativa a nivel de cada cuenta mediante la cláusula REQUIRE SSL o REQUIRE X509 al alterar o crear el usuario.
+
+Para obligar a un usuario específico a utilizar siempre SSL/TLS, ejecuta:
+```sql
+ALTER USER 'museo_app'@'192.168.1.50' REQUIRE SSL;
+```
+Paso 3: Configurar el modo estricto en el archivo de configuración (my.cnf / my.ini)
+Para garantizar que el servidor rechace por completo cualquier intento de establecer una sesión que no utilice cifrado TLS, puedes añadir o modificar los siguientes parámetros en el archivo de configuración de MySQL (ubicado habitualmente en /etc/mysql/mysql.conf.d/mysqld.cnf o /etc/my.cnf):
+```txt
+[mysqld]
+# Forzar que el motor rechace conexiones que no usen SSL si se requiere estrictamente
+require_secure_transport = ON
+```
+require_secure_transport = ON: Esta directiva global rechaza de inmediato cualquier conexión que no provenga de un canal seguro (ya sea SSL/TLS o sockets locales UNIX), bloqueando el tráfico en texto plano a nivel de red antes de validar la autenticación.
+
+Paso 4: Reiniciar el servicio y verificar
+Aplica los cambios reiniciando el servicio de base de datos:
+```bash
+sudo systemctl restart mysql
+```
+Verification: Conéctate desde un cliente externo omitiendo los parámetros SSL y verifica que el servidor deniega el acceso con un error de conexión no segura (sin ssh). `mysql -h 192.168.1.50 -P 3306 -u museo_app -p`
+
+
+:::
+
 
 ### Modificación y Bloqueo de Cuentas (ALTER USER)
 
