@@ -1,0 +1,596 @@
+---
+title: "Práctica guiada de contraseñas con PHP y MySQL"
+format: html
+---
+
+Ubuntu Server 26.04 · Apache · PHP · MySQL 8.4 · Uso didáctico en una red de laboratorio
+
+Esta práctica muestra cómo registrar personas desde un formulario, guardar sus datos en MySQL y verificar su contraseña al iniciar sesión. La aplicación calcula y comprueba el hash con Argon2id; la tabla conserva la representación del hash, que incluye los parámetros y el salt necesarios para verificarlo.
+
+# Objetivos de aprendizaje
+
+- Crear una base de datos y una cuenta de aplicación con permisos mínimos.
+- Registrar nombre, apellidos, fecha de nacimiento, correo, usuario y contraseña mediante PHP.
+- Observar hashes diferentes al registrar la misma contraseña dos veces y probar un acceso correcto e incorrecto.
+- Distinguir la contraseña de la cuenta MySQL de las contraseñas de los usuarios de la aplicación.
+
+# Introducción
+
+Una consigna de equipaje lleva un número para localizar la maleta: el número no es la maleta. Del mismo modo, el hash sirve para comprobar una contraseña sin guardarla como texto claro. El salt aleatorio hace que dos registros de la misma contraseña produzcan hashes distintos. Un hash no se descifra; las contraseñas débiles aún podrían adivinarse probando candidatos.
+
+# Entorno de partida
+
+Una máquina Ubuntu Server 26.04 con acceso a los repositorios y a la red de laboratorio. Se asume MySQL 8.4 instalado desde el repositorio previsto en el curso; comprobar la versión real. Apache, PHP y MySQL se ejecutan en la misma máquina. Desde otro ordenador se abre la IP del servidor por HTTP solamente dentro de la red aislada.
+
+| Componente | Función |
+|------------------------------------|------------------------------------|
+| Apache | Sirve los formularios y ejecuta PHP mediante su módulo. |
+| PHP | Valida los datos, calcula y verifica hashes; mantiene la sesión. |
+| MySQL | Almacena los datos personales y el hash; no calcula el hash de la contraseña de la aplicación. |
+
+## Cómo viaja la información
+
+El navegador muestra un formulario HTML y envía sus campos a Apache mediante POST. Apache pasa la petición al intérprete de PHP. PHP valida los datos, calcula el hash y pide a MySQL que inserte una fila. Al iniciar sesión, PHP consulta el hash guardado y comprueba la contraseña escrita. MySQL nunca recibe el texto de esa contraseña en la sentencia INSERT.
+
+## Qué significa PDO MySQL
+
+PDO significa PHP Data Objects: es la interfaz con la que PHP se conecta a bases de datos. PDO MySQL es su controlador para MySQL. El paquete php-mysql aporta este controlador. En el código, new PDO(...) crea la conexión; prepare(...) prepara una consulta con marcadores, y execute(...) suministra sus valores. Esta separación ayuda a impedir que un dato escrito en un formulario se interprete como parte de una orden SQL.
+
+La cuenta *app_claves* es una cuenta de MySQL que usa el programa. Las cuentas *ana*, *pedro* y *lucia* son filas de la tabla usuarios, que PHP registra y verifica. Tienen funciones diferentes y sus contraseñas no se gestionan igual.
+
+# Preparar los paquetes y comprobar el entorno
+
+``` bash
+sudo apt update
+sudo apt install apache2 php libapache2-mod-php php-mysql php-cli mysql-server
+sudo systemctl enable --now apache2 mysql
+sudo systemctl restart apache2
+php -v
+mysql --version
+php -r 'var_export(defined("PASSWORD_ARGON2ID")); echo PHP_EOL;'
+php -m | grep -Ei 'pdo_mysql|PDO' 
+```
+
+```         
+PHP 8.5.4 (cli) (built: Nov 19 2026 00:22:49) (NTS)
+Copyright (c) The PHP Group
+Built by Ubuntu
+Zend Engine v4.5.4, Copyright (c) Zend Technologies
+    with Zend OPcache v8.5.4, Copyright (c), by Zend Technologies
+
+mysql  Ver 8.4.13-0ubuntu0.26.04.2 for Linux on x86_64 ((Ubuntu))
+
+true
+
+PDO
+pdo_mysql
+```
+
+## Por qué se ejecutan estos comandos
+
+- `sudo` ejecuta la orden con privilegios de administrador del sistema.
+- `apt update` actualiza el catálogo de paquetes disponibles;
+- `apt install` instala Apache, PHP, el módulo de Apache para PHP, el controlador de MySQL y el cliente PHP para pruebas.
+- `systemctl enable --now` activa los servicios en el arranque y los inicia ahora.
+- `restart apache2` carga el módulo PHP recién instalado.
+- `php -v` y `mysql --version` muestran las versiones realmente instaladas. La etiqueta Ubuntu Server 26.04 por sí sola no garantiza una versión concreta de MySQL.
+- `defined("PASSWORD_ARGON2ID")` comprueba que el PHP de línea de comandos conoce el algoritmo elegido.
+- `php -m` lista extensiones; `grep` filtra `PDO` y `pdo_mysql.`
+
+Después comprobaremos también PHP a través de Apache si algo no funciona.
+
+Resultado esperado: Apache y MySQL están activos, PDO MySQL aparece en los módulos y la comprobación de Argon2id imprime true. Si ya instalaste MySQL 8.4 desde el repositorio del curso, evita sustituir su versión sin revisar apt; comprueba mysql --version y los paquetes candidatos con apt policy mysql-server. Si Argon2id no está disponible, revisa el paquete y la compilación de PHP antes de continuar. La ubicación de opciones de apt y versiones debe verificarse contra la versión instalada.
+
+Anota la IP con hostname -I. Si UFW está activo, permite únicamente HTTP desde la subred del laboratorio: sudo ufw allow from 10.0.20.101/24 to any port 80 proto tcp (sustituye la red por la vuestra). No es necesario abrir 3306: PHP se conecta a MySQL localmente.
+
+## La orden de firewall
+
+`ufw` es el cortafuegos de Ubuntu. La regla anterior permite conexiones al puerto 80 únicamente desde la subred indicada, si UFW está activo. El navegador necesita llegar a Apache; la conexión entre PHP y MySQL se produce dentro del servidor. La red 10.0.20.101/24 es solo un ejemplo: hay que sustituirla por la red NAT del laboratorio.
+
+# Crear la base de datos y la tabla
+
+Accede a MySQL como administrador local con `sudo mysql`. Pega las sentencias siguientes. La fecha se guarda como `DATE` y el hash completo en `VARCHAR(255)`. No existe ninguna columna para la contraseña original ni una columna *salt* separada.
+
+``` sql
+CREATE DATABASE practica_claves
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+USE practica_claves;
+CREATE TABLE usuarios (
+  id_usuario INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  nombre VARCHAR(80) NOT NULL,
+  apellidos VARCHAR(120) NOT NULL,
+  fecha_nacimiento DATE NOT NULL,
+  email VARCHAR(254) NOT NULL,
+  nombre_usuario VARCHAR(50) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  PRIMARY KEY (id_usuario),
+  UNIQUE KEY uq_email (email),
+  UNIQUE KEY uq_nombre_usuario (nombre_usuario)
+);
+DESCRIBE usuarios;
+```
+
+```         
++------------------+--------------+------+-----+---------+----------------+
+| Field            | Type         | Null | Key | Default | Extra          |
++------------------+--------------+------+-----+---------+----------------+
+| id_usuario       | int unsigned | NO   | PRI | NULL    | auto_increment |
+| nombre           | varchar(80)  | NO   |     | NULL    |                |
+| apellidos        | varchar(120) | NO   |     | NULL    |                |
+| fecha_nacimiento | date         | NO   |     | NULL    |                |
+| email            | varchar(254) | NO   | UNI | NULL    |                |
+| nombre_usuario   | varchar(50)  | NO   | UNI | NULL    |                |
+| password_hash    | varchar(255) | NO   |     | NULL    |                |
++------------------+--------------+------+-----+---------+----------------+
+```
+
+- `CREATE DATABASE` crea el espacio de trabajo practica_claves. `CHARACTER SET utf8mb4` permite almacenar caracteres Unicode; `COLLATE` define cómo se comparan y ordenan los textos.
+
+- `USE` selecciona esa base de datos para las siguientes órdenes.
+
+- `CREATE TABLE` crea la tabla usuarios. `INT UNSIGNED AUTO_INCREMENT` asigna automáticamente un identificador numérico positivo; `PRIMARY KEY` lo convierte en clave primaria.
+
+- `VARCHAR(n)` permite texto de longitud variable hasta n caracteres; `DATE` almacena una fecha. `NOT NULL` exige un valor. `UNIQUE` impide que se repitan los nombres de usuario o los correos.
+
+- `password_hash VARCHAR(255)` reserva espacio para el hash completo. No se almacena la contraseña original.
+
+- `DESCRIBE` muestra los tipos y restricciones de la tabla creada.
+
+# Crear la cuenta técnica de PHP
+
+Esta contraseña autentica a PHP ante MySQL y no es una contraseña de los alumnos registrados. Sustituye la clave de ejemplo por una clave distinta creada para tu laboratorio y repítela en el archivo de conexión.
+
+``` sql
+CREATE USER 'app_claves'@'localhost'
+  IDENTIFIED BY 'ClaveLaboratorio2026';
+GRANT SELECT, INSERT ON practica_claves.usuarios
+  TO 'app_claves'@'localhost';
+SHOW GRANTS FOR 'app_claves'@'localhost';
+EXIT;
+```
+
+```         
++----------------------------------------------------------------------------------+
+| Grants for app_claves@localhost                                                  |
++----------------------------------------------------------------------------------+
+| GRANT USAGE ON *.* TO `app_claves`@`localhost`                                   |
+| GRANT SELECT, INSERT ON `practica_claves`.`usuarios` TO `app_claves`@`localhost` |
++----------------------------------------------------------------------------------+
+```
+
+- `CREATE USER` crea la identidad técnica *app_claves*, que se puede conectar solamente como `app_claves@localhost`.
+
+- `IDENTIFIED BY` establece su contraseña MySQL.
+
+- `GRANT SELECT, INSERT` permite consultar e insertar filas en esta tabla; no concede `DROP`, `DELETE` ni permisos sobre otras bases.
+
+- `SHOW GRANTS` confirma los privilegios
+
+- `EXIT` cierra la consola MySQL.
+
+La aplicación no debe conectarse como root.
+
+# Preparar la carpeta y la conexión PHP
+
+``` bash
+sudo mkdir -p /var/www/html/practica-claves /etc/practica-claves
+sudo nano /etc/practica-claves/conexion.php
+```
+
+`mkdir -p` crea las dos carpetas aunque todavía no existan. */var/www/html/practica-claves* está dentro del directorio que Apache sirve por web.
+
+`/etc/practica-claves` queda fuera: ahí se guarda el fichero que contiene la clave técnica de MySQL.
+
+`nano` abre un editor de texto; guarda con `Ctrl+O` y sal con `Ctrl+X.`
+
+Introduce este código y la misma clave elegida en el paso 3:
+
+``` php
+<?php
+declare(strict_types=1);
+ 
+function conexion(): PDO
+{
+    return new PDO(
+        'mysql:host=localhost;dbname=practica_claves;charset=utf8mb4',
+        'app_claves',
+        'ClaveLaboratorio2026',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+         PDO::ATTR_EMULATE_PREPARES => false]
+    );
+}
+```
+
+## Cómo se establece la conexión
+
+- `<?php` indica que empieza código PHP.
+- `declare(strict_types=1)` pide comprobaciones de tipos más estrictas en este fichero.
+- `function conexion()`: PDO declara una función que devuelve una conexión PDO; se reutilizará en *registro.php* y *login.php*.
+- `new PDO(...)` abre la conexión.
+- La cadena `mysql:host=localhost;dbname=practica_claves;charset=utf8mb4` se llama DSN: elige el controlador MySQL, el servidor local, la base de datos y la codificación. Los dos argumentos siguientes son el usuario y la contraseña de la cuenta técnica.
+- `PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION` hace que los errores de base de datos lancen excepciones, que la aplicación puede capturar.
+- `PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC` devuelve las filas como arrays asociativos, con los nombres de columnas como claves.
+- `PDO::ATTR_EMULATE_PREPARES =>false` solicita consultas preparadas del controlador y del servidor. No hay que memorizar estas opciones: basta con entender que configuran cómo trabajará la conexión.
+
+``` bash
+sudo chown root:www-data /etc/practica-claves/conexion.php
+sudo chmod 640 /etc/practica-claves/conexion.php
+sudo chmod 755 /etc/practica-claves
+sudo chmod 755 /var/www/html/practica-claves
+```
+
+- `chown root:www-data` deja el fichero bajo la propiedad de root y el grupo del servidor web.
+
+- `chmod 640` concede lectura y escritura a *root*, solo lectura al grupo *www-data* y ningún permiso a los demás usuarios.
+
+- `chmod 755` en las carpetas permite atravesarlas y leer su contenido donde proceda; no vuelve público por web el directorio */etc/practica-claves*.
+
+El fichero de conexión queda fuera de */var/www/html* y Apache puede leerlo por el grupo `www-data`.
+
+# Crear el formulario de registro
+
+Crea el archivo con `sudo nano /var/www/html/practica-claves/registro.php` y pega íntegramente el contenido siguiente. Los datos se validan antes del `INSERT`; la consulta preparada separa valores y SQL.
+
+``` php
+<?php
+declare(strict_types=1);
+require '/etc/practica-claves/conexion.php';
+ 
+$mensaje = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $nombre = trim((string)($_POST['nombre'] ?? ''));
+    $apellidos = trim((string)($_POST['apellidos'] ?? ''));
+    $fecha = (string)($_POST['fecha_nacimiento'] ?? '');
+    $email = trim((string)($_POST['email'] ?? ''));
+    $usuario = trim((string)($_POST['usuario'] ?? ''));
+    $clave = (string)($_POST['password'] ?? '');
+    $nacimiento = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
+ 
+    if ($nombre === '' || $apellidos === '' || $usuario === '' ||
+        strlen($nombre) > 80 || strlen($apellidos) > 120 ||
+        strlen($usuario) > 50 || strlen($email) > 254 ||
+        !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+        !$nacimiento || $nacimiento->format('Y-m-d') !== $fecha ||
+        $nacimiento > new DateTimeImmutable('today') ||
+        strlen($clave) < 12 || strlen($clave) > 1024) {
+        $mensaje = 'Revisa los datos y usa una contraseña de 12 a 1024 bytes.';
+    } else {
+        try {
+            $hash = password_hash($clave, PASSWORD_ARGON2ID);
+            $sql = 'INSERT INTO usuarios
+                    (nombre, apellidos, fecha_nacimiento, email,
+                     nombre_usuario, password_hash)
+                    VALUES (:nombre, :apellidos, :fecha, :email,
+                            :usuario, :hash)';
+            conexion()->prepare($sql)->execute([
+                'nombre' => $nombre, 'apellidos' => $apellidos,
+                'fecha' => $fecha, 'email' => $email,
+                'usuario' => $usuario, 'hash' => $hash
+            ]);
+            $mensaje = 'Registro completado. Ya puedes iniciar sesión.';
+        } catch (PDOException $e) {
+            $mensaje = $e->getCode() === '23000'
+                ? 'El usuario o el correo ya existen.'
+                : 'No se pudo completar el registro.';
+            if ($e->getCode() !== '23000') error_log((string)$e);
+        } catch (Throwable $e) {
+            error_log((string)$e);
+            $mensaje = 'No se pudo completar el registro.';
+        }
+    }
+}
+?>
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Registro</title></head>
+<body>
+<h1>Registro de usuario</h1>
+<p><?= htmlspecialchars($mensaje, ENT_QUOTES, 'UTF-8') ?></p>
+<form method="post">
+  <p><label>Nombre <input name="nombre" required maxlength="80"></label></p>
+  <p><label>Apellidos <input name="apellidos" required maxlength="120"></label></p>
+  <p><label>Fecha de nacimiento <input type="date" name="fecha_nacimiento" required></label></p>
+  <p><label>Correo <input type="email" name="email" required maxlength="254"></label></p>
+  <p><label>Usuario <input name="usuario" required maxlength="50"></label></p>
+  <p><label>Contraseña <input type="password" name="password" required minlength="12"></label></p>
+  <button type="submit">Crear cuenta</button>
+</form>
+<p><a href="login.php">Ir al inicio de sesión</a></p>
+</body></html>
+```
+
+## Qué hace registro.php
+
+- `require` incorpora el fichero de conexión.
+- La variable `$mensaje` guarda el texto que verá el usuario.
+- `REQUEST_METHOD` comprueba si el navegador ha enviado el formulario con `POST`; al abrir la página por primera vez solo se muestra el formulario.
+- `$_POST` contiene los valores enviados. `trim` quita espacios al principio y al final de algunos campos;
+- el operador `??` proporciona un valor vacío si falta un campo. La contraseña no se recorta para no cambiar inadvertidamente lo que escribió el usuario.
+- `DateTimeImmutable::createFromFormat` comprueba la fecha;
+- `filter_var(..., FILTER_VALIDATE_EMAIL)` examina el formato del correo. Las comprobaciones de longitud y de campos vacíos se hacen también en PHP: las restricciones HTML del navegador se pueden eludir.
+- `password_hash($clave, PASSWORD_ARGON2ID)` genera el *hash* y un *salt* aleatorio nuevo. El resultado es una cadena que contiene los datos necesarios para verificar la contraseña más tarde. Cada ejecución genera normalmente un resultado distinto aunque la contraseña sea la misma.
+- `prepare` define el `INSERT` con marcadores como *:usuario* y *:hash*.
+- `execute` aporta los valores; el valor *:hash* es el hash generado, no la contraseña. La restricción `UNIQUE` puede producir el código `SQLSTATE 23000` si ya existe el usuario o el correo.
+- `catch` captura errores y evita mostrar detalles internos al navegador;
+- `error_log` los deja en el registro del servidor para diagnóstico.
+- `htmlspecialchars` protege la salida visible en HTML.
+- `input type=password` oculta lo tecleado en pantalla, pero no cifra el tráfico de red.
+
+Nota: `strlen` mide bytes, por lo que caracteres no ASCII pueden alcanzar el límite antes que el número de letras mostrado. La validación del navegador ayuda a usar el formulario, pero la comprobación decisiva se hace en PHP.
+
+# Crear el inicio de sesión
+
+Crea `sudo nano /var/www/html/practica-claves/login.php`.
+
+Tras verificar la contraseña, PHP crea una sesión y dirige al área protegida. El mismo mensaje de error se usa para usuario desconocido o contraseña errónea.
+
+``` php
+<?php
+declare(strict_types=1);
+session_start();
+require '/etc/practica-claves/conexion.php';
+ 
+$mensaje = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $usuario = trim((string)($_POST['usuario'] ?? ''));
+    $clave = (string)($_POST['password'] ?? '');
+    if ($usuario === '' || $clave === '' || strlen($usuario) > 50) {
+        $mensaje = 'Usuario o contraseña incorrectos.';
+    } else {
+        try {
+            $stmt = conexion()->prepare(
+                'SELECT id_usuario, nombre_usuario, password_hash
+                 FROM usuarios WHERE nombre_usuario = :usuario'
+            );
+            $stmt->execute(['usuario' => $usuario]);
+            $datos = $stmt->fetch();
+            if ($datos && password_verify($clave, $datos['password_hash'])) {
+                session_regenerate_id(true);
+                $_SESSION['id_usuario'] = $datos['id_usuario'];
+                $_SESSION['nombre_usuario'] = $datos['nombre_usuario'];
+                header('Location: area.php');
+                exit;
+            }
+            $mensaje = 'Usuario o contraseña incorrectos.';
+        } catch (Throwable $e) {
+            error_log((string)$e);
+            $mensaje = 'No se pudo comprobar el acceso.';
+        }
+    }
+}
+?>
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Acceso</title></head>
+<body>
+<h1>Inicio de sesión</h1>
+<p><?= htmlspecialchars($mensaje, ENT_QUOTES, 'UTF-8') ?></p>
+<form method="post">
+  <p><label>Usuario <input name="usuario" required></label></p>
+  <p><label>Contraseña <input type="password" name="password" required></label></p>
+  <button type="submit">Entrar</button>
+</form>
+<p><a href="registro.php">Crear cuenta</a></p>
+</body></html>
+```
+
+## Qué hace login.php
+
+- `session_start()` abre o reanuda la sesión PHP del navegador. Una sesión permite recordar que un usuario ya se autenticó entre varias peticiones HTTP.
+- La consulta `SELECT` busca una fila por *nombre_usuario* y recupera *id_usuario*, *nombre_usuario* y *password_hash*. No pide la contraseña original: esa columna no existe.
+- `password_verify($clave, $datos['password_hash'])` comprueba la contraseña enviada frente al *hash* recuperado. Interpreta el algoritmo, los parámetros y el *salt* incluidos en él; devuelve *true* si corresponde y `false` si no.
+- Si el acceso es correcto, `session_regenerate_id(true)` cambia el identificador de sesión. Se guardan en `$_SESSION el ID` y el nombre de usuario;
+- `header(Location: area.php)` ordena al navegador abrir el área privada y `exit` termina la respuesta.
+
+El mismo mensaje para un usuario inexistente o una contraseña incorrecta evita confirmar qué nombres de usuario están registrados.
+
+Al abrir *login.php* por `GET` solamente aparece el formulario.
+
+# Crear el área privada y la salida
+
+Guarda cada bloque en el fichero indicado. El área comprueba la sesión antes de mostrar el nombre de usuario.
+
+**Archivo: */var/www/html/practica-claves/area.php***
+
+``` php
+<?php
+declare(strict_types=1);
+session_start();
+if (!isset($_SESSION['id_usuario'])) {
+    header('Location: login.php');
+    exit;
+}
+?>
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Área privada</title></head>
+<body>
+<h1>Acceso autorizado</h1>
+<p>Usuario: <?= htmlspecialchars((string)$_SESSION['nombre_usuario'], ENT_QUOTES, 'UTF-8') ?></p>
+<form method="post" action="salir.php"><button>Salir</button></form>
+</body></html>
+```
+
+**Archivo: */var/www/html/practica-claves/salir.php***
+
+``` php
+<?php
+declare(strict_types=1);
+session_start();
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Location: login.php');
+    exit;
+}
+$_SESSION = [];
+if (ini_get('session.use_cookies')) {
+    $params = session_get_cookie_params();
+    setcookie(session_name(), '', time() - 42000,
+              $params['path'], $params['domain'],
+              $params['secure'], $params['httponly']);
+}
+session_destroy();
+header('Location: login.php');
+exit;
+```
+
+- `area.php` llama a `session_start` y comprueba `$_SESSION['id_usuario']`; sin ese dato redirige al formulario.
+
+- Al mostrar el nombre usa `htmlspecialchars` para que se interprete como texto.
+
+- `salir.php` borra los datos de la sesión, elimina su cookie si se utilizaba y destruye la sesión en el servidor.
+
+El formulario de salida usa `POST` para realizar esa acción.
+
+# Validar los ficheros y abrir la aplicación
+
+``` bash
+sudo chown root:root /var/www/html/practica-claves/*.php
+sudo chmod 644 /var/www/html/practica-claves/*.php
+sudo php -l /etc/practica-claves/conexion.php
+sudo php -l /var/www/html/practica-claves/registro.php
+sudo php -l /var/www/html/practica-claves/login.php
+sudo php -l /var/www/html/practica-claves/area.php
+sudo php -l /var/www/html/practica-claves/salir.php
+hostname -I
+```
+
+```         
+No syntax errors detected in /etc/practica-claves/conexion.php
+No syntax errors detected in /var/www/html/practica-claves/registro.php
+No syntax errors detected in /var/www/html/practica-claves/login.php
+No syntax errors detected in /var/www/html/practica-claves/area.php
+No syntax errors detected in /var/www/html/practica-claves/salir.php
+10.0.20.101 172.17.0.1 172.18.0.1
+```
+
+`chown` y `chmod` dejan los ficheros de la parte pública como propiedad de *root*, legibles por Apache.
+
+`php -l` analiza cada fichero y detecta errores de sintaxis sin ejecutar la aplicación.
+
+`hostname -I` muestra las direcciones IP del servidor. Si hay varias, elige la que pertenece a la red del laboratorio. Recuerda que `php -l` usa PHP de consola; abrir *registro.php* comprueba además que Apache ejecuta PHP correctamente.
+
+Resultado esperado: cada comprobación muestra “No syntax errors detected”.
+
+# Realizar las pruebas y observar MySQL
+
+Desde el navegador entra en *http://IP_DEL_SERVIDOR/practica-claves/registro.php*.
+
+Sustituye IP_DEL_SERVIDOR por la dirección real. En nuestro ejemplo *http://10.0.20.101/practica-claves/registro.php*No uses datos personales ni contraseñas reales: HTTP no cifra los datos en tránsito.
+
+Recuerda que si hiciste la práctica de monitoreo Percona, cambiamos los puertos a 8080 así que la dirección sería: <http://10.0.20.101:8080/practica-claves/registro.php>
+
+| Caso | Datos de ejemplo | Resultado esperado |
+|--------------|---------------------------------|-------------------------|
+| A | Ana López; 1998-04-12; ana\@example.test; ana; ClaveCompartida#2026 | Registro correcto. |
+| B | Pedro Ruiz; 1996-08-25; pedro\@example.test; pedro; ClaveCompartida#2026 | Registro correcto; contraseña idéntica a la de Ana. |
+| C | Lucía Vega; 2000-02-11; lucia\@example.test; lucia; OtraClaveSegura#2026 | Registro correcto; contraseña distinta. |
+| D | Login: ana + ClaveCompartida#2026 | Primer intento entra. |
+| E | Login: ana + ClaveIncorrecta#2026 | Segundo muestra error. |
+
+Consulta con `sudo mysql` (no desde la cuenta limitada de PHP):
+
+``` sql
+USE practica_claves;
+SELECT id_usuario, nombre_usuario, email, fecha_nacimiento,
+       password_hash
+FROM usuarios ORDER BY id_usuario\G;
+```
+
+```         
+*************************** 1. row ***************************
+      id_usuario: 1
+  nombre_usuario: ana
+           email: ana@example.test
+fecha_nacimiento: 1998-04-12
+   password_hash: $argon2id$v=19$m=65536,t=4,p=1$anFzc1JyZFFjSGJpWDU0Mw$CNQS+k256gNo++Xs9zlvQ5U/CqlRk3WpmfsYvFd4Org
+*************************** 2. row ***************************
+      id_usuario: 2
+  nombre_usuario: pedro
+           email: pedro@example.test
+fecha_nacimiento: 1996-08-25
+   password_hash: $argon2id$v=19$m=65536,t=4,p=1$TTR0cEpqdXBsVWJTYWRwMw$oRQCfqGJlZyISH9H07xarpkge0duIWZohENc1b2DY0I
+*************************** 3. row ***************************
+      id_usuario: 3
+  nombre_usuario: lucia
+           email: lucia@example.test
+fecha_nacimiento: 2000-02-11
+   password_hash: $argon2id$v=19$m=65536,t=4,p=1$UW5DUWNBSnE4Ulhod2RBYg$ECxdbEBZwBfxA5Rv4H7Gx+V9GIL1DF++vaVXH587NDQ
+```
+
+Muestra los datos de las tres cuentas y el hash íntegro. La contraseña original no aparece porque nunca se guardó en esa tabla.
+
+``` sql
+SELECT a.nombre_usuario AS usuario_1,
+       b.nombre_usuario AS usuario_2,
+       a.password_hash = b.password_hash AS hashes_iguales
+FROM usuarios AS a JOIN usuarios AS b
+  ON a.nombre_usuario = 'ana' AND b.nombre_usuario = 'pedro';
+```
+
+```         
++-----------+-----------+----------------+
+| usuario_1 | usuario_2 | hashes_iguales |
++-----------+-----------+----------------+
+| ana       | pedro     |              0 |
++-----------+-----------+----------------+
+```
+
+Toma dos filas de la misma tabla con los alias a y b. Compara directamente sus hashes; devuelve 0 para “falso” y 1 para “verdadero”. Ana y Pedro deben dar 0 aunque escribieron la misma contraseña.
+
+``` sql
+SELECT nombre_usuario,
+       LEFT(password_hash, 10) AS prefijo,
+       CHAR_LENGTH(password_hash) AS longitud_hash
+FROM usuarios;
+```
+
+```         
++----------------+------------+---------------+
+| nombre_usuario | prefijo    | longitud_hash |
++----------------+------------+---------------+
+| ana            | $argon2id$ |            97 |
+| pedro          | $argon2id$ |            97 |
+| lucia          | $argon2id$ |            97 |
++----------------+------------+---------------+
+```
+
+- `LEFT(password_hash, 10)` deja ver el prefijo $argon2id$; `CHAR_LENGTH` informa de cuántos caracteres tiene el valor guardado. La longitud concreta depende de los parámetros y de la implementación de PHP.
+
+Resultado esperado: tres filas; todos los valores de password_hash empiezan por $argon2id$; el valor hashes_iguales para Ana y Pedro es 0, aunque ambos usaron la misma contraseña. El hash de Lucía también es distinto; esa diferencia por sí sola no demuestra qué contraseña escogió. Los valores completos cambian en cada registro, así que no se deben copiar hashes de muestra como resultado exacto.
+
+Sal de la sesión con el botón y abre *area.php* directamente: te redirigirá al formulario. Intenta registrar otra vez ana o ana\@example.test: debe rechazarse por UNIQUE. Comprueba que ninguna columna contiene la contraseña visible.
+
+## Interpretación del resultado
+
+| Término | En esta práctica |
+|------------------------------------|------------------------------------|
+| Contraseña de aplicación | El usuario la escribe en el navegador; PHP la recibe para verificarla. |
+| Hash y salt | PHP genera un salt nuevo; el valor almacenado contiene algoritmo, coste, salt y resultado. |
+| password_verify | Comprueba una contraseña candidata con el hash almacenado; devuelve verdadero o falso. |
+| Cuenta app_claves | Identidad técnica con la que PHP entra en MySQL; su clave está fuera del directorio web. |
+
+Aclaración importante: **la contraseña sí llega a PHP desde el navegador y puede circular por la red sin cifrar si se usa HTTP**. En esta aplicación no se inserta la contraseña original en la tabla; el parámetro :hash lleva el resultado de password_hash. Para un entorno real se requiere HTTPS y controles adicionales.
+
+# Errores comunes y buenas prácticas
+
+- Error de acceso a MySQL: verifica que la clave de `CREATE USER` y la del fichero de conexión coinciden y que la cuenta existe como *app_claves\@localhost*.
+- “Could not find driver”: instala *php-mysql* y reinicia Apache; comprueba PDO MySQL.
+- Fallo al calcular Argon2id: confirma el soporte con la comprobación del paso 1. No cambies silenciosamente de algoritmo en mitad de la práctica.
+- Página PHP en blanco o error 500: usa `php -l` y consulta `sudo journalctl -u apache2 -n 50`; no muestres trazas o claves al navegador.
+- Un segundo registro con el mismo usuario o correo debe producir un rechazo por `UNIQUE`. Para comparar salts usa cuentas y correos distintos.
+- El campo `input type=password` solo oculta los caracteres en la pantalla. No cifra la petición ni determina cómo se guarda la contraseña.
+- Usa nombres y fechas ficticios; restringe acceso a la red de laboratorio. Para producción añade HTTPS, límites de intentos, protección CSRF, política de sesiones y gestión segura de secretos.
+
+# Resumen de puntos clave
+
+La aplicación recibe seis datos del formulario y almacena cinco de ellos como datos ordinarios; de la contraseña guarda únicamente un *hash* Argon2id.
+
+Al usar la misma contraseña en dos cuentas se obtienen hashes diferentes por el salt aleatorio.
+
+`password_verify` utiliza la información del hash para comprobar el login; la contraseña original no se recupera del hash.
+
+# Fuentes consultadas
+
+- Ubuntu Server, instalación de PHP con Apache y extensión PHP MySQL: <https://ubuntu.com/server/docs/how-to/web-services/install-php/>
+- Ubuntu Server, instalación y configuración de MySQL: <https://ubuntu.com/server/docs/install-and-configure-a-mysql-server>
+- PHP, password_hash y password_verify: <https://www.php.net/manual/en/function.password-hash.php> y <https://www.php.net/manual/en/function.password-verify.php>
+- PHP, consultas preparadas con PDO: <https://www.php.net/manual/en/pdo.prepare.php>
+- MySQL 8.4, CREATE USER: <https://dev.mysql.com/doc/refman/8.4/en/create-user.html>
